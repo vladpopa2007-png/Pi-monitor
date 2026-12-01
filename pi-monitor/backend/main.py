@@ -22,7 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from mc_rcon import get_minecraft_stats
+from mc_rcon import get_minecraft_stats, run_minecraft_ping_test
 
 THERMAL_ZONE_PATH = Path("/sys/class/thermal/thermal_zone0/temp")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -325,6 +325,12 @@ async def get_history() -> dict[str, Any]:
 async def get_events() -> dict[str, Any]:
     """Return recent critical system and Minecraft events."""
     return {"events": list(EVENT_LOG)}
+
+
+@app.get("/minecraft/ping")
+async def ping_minecraft() -> dict[str, Any]:
+    """Measure internal loopback network latency (ms) to the Minecraft server."""
+    return await asyncio.to_thread(run_minecraft_ping_test)
 
 
 @app.post("/auth/login")

@@ -442,6 +442,30 @@ body {
   transition: color 0.35s ease;
 }
 
+.mc-ping-btn {
+  appearance: none;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  padding: 2px 6px;
+  background-color: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.mc-ping-btn:hover:not(:disabled) {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+}
+
+.mc-ping-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
 .mc-players-section {
   display: flex;
   flex-direction: column;
@@ -809,6 +833,12 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.events-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .events-clear-btn {
   appearance: none;
   border: 1px solid var(--border-color);
@@ -822,9 +852,14 @@ body {
   cursor: pointer;
 }
 
-.events-clear-btn:hover {
+.events-clear-btn:hover:not(:disabled) {
   background-color: var(--bg-elevated);
   color: var(--text-primary);
+}
+
+.events-clear-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 
 .events-list {
@@ -1109,7 +1144,9 @@ body {
   }
 
   .mc-metrics {
-    gap: 6px;
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .mc-status-label {
@@ -1117,13 +1154,18 @@ body {
   }
 
   .mc-tps-box {
-    padding: 1px 6px;
-    gap: 4px;
+    padding: 1px 5px;
+    gap: 3px;
   }
 
   .tps-label,
   .tps-value {
     font-size: 0.6875rem;
+  }
+
+  .mc-ping-btn {
+    padding: 1px 4px;
+    font-size: 0.5625rem;
   }
 
   .mc-players-section {
@@ -1223,6 +1265,10 @@ body {
 
   .events-title {
     font-size: 0.75rem;
+  }
+
+  .events-actions {
+    gap: 4px;
   }
 
   .events-count,

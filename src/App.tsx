@@ -13,6 +13,7 @@ import {
   CriticalEvent,
   DEFAULT_THRESHOLDS,
   evaluateAlertTransitions,
+  formatEventsCsv,
   formatTimeHMS,
   formatUptime,
   generateInitialEvents,
@@ -22,6 +23,7 @@ import {
   isValidThresholds,
   percentBarTone,
   percentTone,
+  pingTone,
   summarizeHistory,
   tempBarTone,
   tempTone,
@@ -44,6 +46,7 @@ interface MinecraftStats {
   max_players?: number;
   players?: string[];
   tps?: number;
+  ping_ms?: number;
   version?: string;
   world_name?: string;
 }
@@ -105,9 +108,11 @@ export default function App() {
     max_players: 20,
     players: ['Steve', 'Alex', 'Herobrine'],
     tps: 19.9,
+    ping_ms: 1.2,
     version: '1.20.4',
     world_name: 'survival_smp',
   });
+  const [pingTesting, setPingTesting] = useState(false);
 
   useEffect(() => {
     try {
@@ -129,8 +134,9 @@ export default function App() {
         const ramPercent = Number(((ramUsed / prev.ram.total_gb) * 100).toFixed(1));
         const temp = Number(Math.max(44, Math.min(78, prev.cpu_temp_c + (Math.random() * 1.6 - 0.8))).toFixed(1));
         const nextTps = Number(Math.max(15.5, Math.min(20, 19.6 + (Math.random() * 0.8 - 0.4))).toFixed(1));
+        const nextPing = Number((0.7 + Math.random() * 1.4).toFixed(1));
 
-        setMinecraft((mcPrev) => ({ ...mcPrev, tps: nextTps }));
+        setMinecraft((mcPrev) => ({ ...mcPrev, tps: nextTps, ping_ms: nextPing }));
         setHistory((histPrev) =>
           appendHistoryPoint(histPrev, {
             timestamp: Math.floor(Date.now() / 1000),
@@ -289,6 +295,32 @@ export default function App() {
     setPendingAction(null);
   };
 
+  const handleRunPingTest = () => {
+    setPingTesting(true);
+    window.setTimeout(() => {
+      const measured = Number((0.6 + Math.random() * 1.2).toFixed(1));
+      setMinecraft((prev) => ({ ...prev, ping_ms: measured }));
+      setStatusMessage(`Minecraft loopback ping: ${measured.toFixed(1)} ms`);
+      setPingTesting(false);
+    }, 120);
+  };
+
+  const handleExportEventsCsv = () => {
+    if (events.length === 0) return;
+    const csvContent = formatEventsCsv(events);
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `pi-monitor-events-${dateStamp}.csv`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+    URL.revokeObjectURL(url);
+    setStatusMessage(`Exported ${events.length} ${events.length === 1 ? 'event' : 'events'} to CSV`);
+  };
+
   return (
     <div className={`min-h-screen transition-colors duration-200 ${isLight ? 'bg-[#f4f4f5] text-[#09090b]' : 'bg-[#111] text-slate-100'}`}>
       <div className="mx-auto flex max-w-[880px] flex-col gap-3.5 px-4 py-4">
@@ -437,10 +469,29 @@ export default function App() {
                 <span className={`font-mono text-xs ${mutedLabel}`}>v{minecraft.version}</span>
               </div>
             </div>
-            <div className="flex items-center gap-3.5">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <span className={`text-xs font-bold uppercase tracking-wider ${isLight ? 'text-[#15803d]' : 'text-[#22c55e]'}`}>
                 {minecraft.online ? 'Online' : 'Offline'}
               </span>
+              <div className={`flex items-baseline gap-1.5 rounded-md border px-2.5 py-1 ${isLight ? 'border-[#71717a] bg-[#f4f4f5]' : 'border-[#2a2a2a] bg-[#111]'}`}>
+                <span className={`text-xs font-semibold ${mutedLabel}`}>Ping</span>
+                <span className={`font-mono text-sm font-bold tabular-nums ${pingTone(minecraft.ping_ms ?? 1.2, isLight)}`}>
+                  {minecraft.online && typeof minecraft.ping_ms === 'number' ? `${minecraft.ping_ms.toFixed(1)} ms` : '--'}
+                </span>
+                <button
+                  type="button"
+                  disabled={pingTesting}
+                  onClick={handleRunPingTest}
+                  aria-label="Run Minecraft loopback ping test"
+                  className={`ml-0.5 cursor-pointer rounded border px-1.5 py-0.5 font-sans text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
+                    isLight
+                      ? 'border-[#71717a] bg-[#e4e4e7] text-[#27272a] hover:bg-[#d4d4d8]'
+                      : 'border-[#2a2a2a] bg-[#222] text-slate-300 hover:bg-[#1a1a1a] hover:text-slate-100'
+                  }`}
+                >
+                  {pingTesting ? '...' : 'Test'}
+                </button>
+              </div>
               <div className={`flex items-baseline gap-1.5 rounded-md border px-2.5 py-1 ${isLight ? 'border-[#71717a] bg-[#f4f4f5]' : 'border-[#2a2a2a] bg-[#111]'}`}>
                 <span className={`text-xs font-semibold ${mutedLabel}`}>TPS</span>
                 <span className={`font-mono text-sm font-bold tabular-nums ${tpsTone(minecraft.tps ?? 20, isLight)}`}>
@@ -678,17 +729,31 @@ export default function App() {
                 {events.length} {events.length === 1 ? 'entry' : 'entries'}
               </span>
             </div>
-            <button
-              type="button"
-              onClick={() => setEvents([])}
-              className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                isLight
-                  ? 'border-[#71717a] bg-transparent text-[#27272a] hover:bg-[#e4e4e7]'
-                  : 'border-[#2a2a2a] bg-transparent text-slate-400 hover:bg-[#222] hover:text-slate-100'
-              }`}
-            >
-              Clear
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={events.length === 0}
+                onClick={handleExportEventsCsv}
+                className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                  isLight
+                    ? 'border-[#71717a] bg-[#e4e4e7] text-[#09090b] hover:bg-[#d4d4d8]'
+                    : 'border-[#2a2a2a] bg-[#222] text-slate-100 hover:bg-[#111]'
+                }`}
+              >
+                Export CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => setEvents([])}
+                className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  isLight
+                    ? 'border-[#71717a] bg-transparent text-[#27272a] hover:bg-[#e4e4e7]'
+                    : 'border-[#2a2a2a] bg-transparent text-slate-400 hover:bg-[#222] hover:text-slate-100'
+                }`}
+              >
+                Clear
+              </button>
+            </div>
           </div>
           <ul
             className={`flex max-h-[168px] flex-col gap-1.5 overflow-y-auto rounded-lg border px-2.5 py-2 ${

@@ -116,6 +116,13 @@
           <div class="mc-metrics">
             <span id="mc-status-text" class="mc-status-label tone-crit">Offline</span>
             <div class="mc-tps-box">
+              <span class="tps-label">Ping</span>
+              <span id="mc-ping" class="tps-value tone-muted">--</span>
+              <button type="button" id="btn-mc-ping" class="mc-ping-btn" aria-label="Run Minecraft loopback ping test">
+                Test
+              </button>
+            </div>
+            <div class="mc-tps-box">
               <span class="tps-label">TPS</span>
               <span id="mc-tps" class="tps-value tone-muted">--</span>
             </div>
@@ -213,9 +220,14 @@
             <h2 class="events-title">Critical Events</h2>
             <span id="events-count" class="events-count">0 entries</span>
           </div>
-          <button type="button" id="btn-clear-events" class="events-clear-btn">
-            Clear
-          </button>
+          <div class="events-actions">
+            <button type="button" id="btn-export-events" class="events-clear-btn" disabled>
+              Export CSV
+            </button>
+            <button type="button" id="btn-clear-events" class="events-clear-btn">
+              Clear
+            </button>
+          </div>
         </div>
         <ul id="events-list" class="events-list" aria-live="polite">
           <li class="events-empty">No critical events recorded</li>

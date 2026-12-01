@@ -36,6 +36,8 @@ const elements = {
   mcName: document.getElementById("mc-name"),
   mcVersion: document.getElementById("mc-version"),
   mcStatusText: document.getElementById("mc-status-text"),
+  mcPing: document.getElementById("mc-ping"),
+  btnMcPing: document.getElementById("btn-mc-ping"),
   mcTps: document.getElementById("mc-tps"),
   mcPlayerCount: document.getElementById("mc-player-count"),
   mcPlayers: document.getElementById("mc-players"),
@@ -53,6 +55,7 @@ const elements = {
   configFeedback: document.getElementById("config-feedback"),
   eventsCount: document.getElementById("events-count"),
   eventsList: document.getElementById("events-list"),
+  btnExportEvents: document.getElementById("btn-export-events"),
   btnClearEvents: document.getElementById("btn-clear-events"),
   lastUpdated: document.getElementById("last-updated"),
   statusError: document.getElementById("status-error"),
@@ -141,6 +144,19 @@ function getTpsTone(tps) {
     return "tone-good";
   }
   if (tps >= 15) {
+    return "tone-warn";
+  }
+  return "tone-crit";
+}
+
+function getPingTone(pingMs) {
+  if (typeof pingMs !== "number" || Number.isNaN(pingMs)) {
+    return "tone-muted";
+  }
+  if (pingMs < 20) {
+    return "tone-good";
+  }
+  if (pingMs <= 80) {
     return "tone-warn";
   }
   return "tone-crit";
@@ -274,6 +290,16 @@ function renderMinecraftStats(mc) {
   } else {
     elements.mcTps.textContent = "--";
     setTone(elements.mcTps, "tone-muted");
+  }
+
+  if (elements.mcPing) {
+    if (isOnline && typeof data.ping_ms === "number") {
+      elements.mcPing.textContent = `${data.ping_ms.toFixed(1)} ms`;
+      setTone(elements.mcPing, getPingTone(data.ping_ms));
+    } else {
+      elements.mcPing.textContent = "--";
+      setTone(elements.mcPing, "tone-muted");
+    }
   }
 
   elements.mcPlayers.replaceChildren();
@@ -456,11 +482,55 @@ function evaluateSystemThresholdEvents(system) {
   }
 }
 
+function escapeCsvCell(value) {
+  const str = String(value ?? "");
+  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+}
+
+function buildEventsCsv(items) {
+  const header = "timestamp_iso,local_time,severity,message";
+  const rows = items.map((item) => {
+    const dt = new Date(item.timestamp * 1000);
+    return [
+      escapeCsvCell(dt.toISOString()),
+      escapeCsvCell(formatTimeHMS(dt)),
+      escapeCsvCell(item.severity),
+      escapeCsvCell(item.message),
+    ].join(",");
+  });
+  return [header, ...rows].join("\n");
+}
+
+function exportEventsCsv() {
+  if (eventLog.length === 0) {
+    return;
+  }
+  const csv = buildEventsCsv(eventLog);
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const dateStamp = new Date().toISOString().slice(0, 10);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = `pi-monitor-events-${dateStamp}.csv`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+  showActionStatus(
+    `Exported ${eventLog.length} ${eventLog.length === 1 ? "event" : "events"} to CSV`,
+    true
+  );
+}
+
 function renderEventsLog() {
   if (!elements.eventsList || !elements.eventsCount) {
     return;
   }
   elements.eventsCount.textContent = `${eventLog.length} ${eventLog.length === 1 ? "entry" : "entries"}`;
+  if (elements.btnExportEvents) {
+    elements.btnExportEvents.disabled = eventLog.length === 0;
+  }
   elements.eventsList.replaceChildren();
 
   if (eventLog.length === 0) {
@@ -521,6 +591,35 @@ function showActionStatus(message, isSuccess) {
   elements.statusError.textContent = message;
   elements.statusError.classList.toggle("status-ok", Boolean(isSuccess));
   elements.statusError.hidden = false;
+}
+
+async function runPingTest() {
+  if (!elements.btnMcPing || !elements.mcPing) {
+    return;
+  }
+  elements.btnMcPing.disabled = true;
+  elements.btnMcPing.textContent = "...";
+  try {
+    const response = await fetch("/minecraft/ping", { method: "GET", cache: "no-store" });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.detail || `Ping failed (HTTP ${response.status})`);
+    }
+    if (data.online && typeof data.ping_ms === "number") {
+      elements.mcPing.textContent = `${data.ping_ms.toFixed(1)} ms`;
+      setTone(elements.mcPing, getPingTone(data.ping_ms));
+      showActionStatus(`Minecraft loopback ping: ${data.ping_ms.toFixed(1)} ms`, true);
+    } else {
+      elements.mcPing.textContent = "--";
+      setTone(elements.mcPing, "tone-muted");
+      showActionStatus("Minecraft server unreachable on loopback", false);
+    }
+  } catch (err) {
+    showActionStatus(err.message || "Ping test failed", false);
+  } finally {
+    elements.btnMcPing.disabled = false;
+    elements.btnMcPing.textContent = "Test";
+  }
 }
 
 async function fetchStats() {
@@ -906,6 +1005,9 @@ function init() {
   if (elements.btnResetThresholds) {
     elements.btnResetThresholds.addEventListener("click", handleThresholdReset);
   }
+  if (elements.btnExportEvents) {
+    elements.btnExportEvents.addEventListener("click", exportEventsCsv);
+  }
   if (elements.btnClearEvents) {
     elements.btnClearEvents.addEventListener("click", () => {
       for (const item of eventLog) {
@@ -929,6 +1031,10 @@ function init() {
 
   updateClock();
   window.setInterval(updateClock, 1000);
+
+  if (elements.btnMcPing) {
+    elements.btnMcPing.addEventListener("click", runPingTest);
+  }
 
   elements.btnRestart.addEventListener("click", () => requestProtectedAction("restart_server"));
   elements.btnReboot.addEventListener("click", () => requestProtectedAction("reboot"));

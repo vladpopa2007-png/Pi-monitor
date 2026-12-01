@@ -7,6 +7,7 @@ import os
 import re
 import socket
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -186,11 +187,58 @@ def parse_spigot_tps(raw: str) -> float | None:
 
 def _check_tcp_reachable(host: str, port: int, timeout: float = 1.5) -> bool:
     """Perform a fast TCP handshake check before invoking MCRcon."""
+    return measure_minecraft_latency_ms(host, port, timeout=timeout) is not None
+
+
+def measure_minecraft_latency_ms(host: str, port: int, timeout: float = 1.5) -> float | None:
+    """Measure TCP connect latency in milliseconds to the Minecraft server socket."""
+    start = time.perf_counter()
     try:
         with socket.create_connection((host, port), timeout=timeout):
-            return True
+            elapsed_ms = (time.perf_counter() - start) * 1000.0
+            return round(max(0.1, elapsed_ms), 1)
     except OSError:
-        return False
+        return None
+
+
+def _resolve_ping_target(props: dict[str, str], rcon_host: str, rcon_port: int) -> tuple[str, int]:
+    """Resolve internal loopback host and Minecraft game port from config/properties."""
+    ping_host = os.environ.get("MC_PING_HOST", rcon_host).strip() or "127.0.0.1"
+    raw_server_port = props.get("server-port", "25565")
+    try:
+        mc_port = int(raw_server_port)
+        if not (1 <= mc_port <= 65535):
+            mc_port = 25565
+    except ValueError:
+        mc_port = 25565
+    return ping_host, mc_port if props.get("server-port") else (25565 if rcon_port != 25565 else rcon_port)
+
+
+def run_minecraft_ping_test() -> dict[str, Any]:
+    """Run an on-demand loopback latency probe against the Minecraft server."""
+    rcon_host = os.environ.get("RCON_HOST", "localhost").strip() or "localhost"
+    try:
+        rcon_port = int(os.environ.get("RCON_PORT", "25575"))
+    except ValueError:
+        rcon_port = 25575
+    server_dir = os.environ.get("MC_SERVER_DIR", "").strip()
+    props = read_server_properties(server_dir)
+
+    ping_host, mc_port = _resolve_ping_target(props, rcon_host, rcon_port)
+    used_port = mc_port
+    ping_ms = measure_minecraft_latency_ms(ping_host, mc_port, timeout=1.5)
+    if ping_ms is None and mc_port != rcon_port:
+        fallback_ms = measure_minecraft_latency_ms(ping_host, rcon_port, timeout=1.5)
+        if fallback_ms is not None:
+            ping_ms = fallback_ms
+            used_port = rcon_port
+
+    return {
+        "online": ping_ms is not None,
+        "ping_ms": ping_ms,
+        "host": ping_host,
+        "port": used_port,
+    }
 
 
 def _query_tps(mcr: MCRcon) -> float | None:
@@ -239,6 +287,7 @@ def get_minecraft_stats() -> dict[str, Any]:
     if not password or not _check_tcp_reachable(host, port, timeout=1.5):
         return {
             "online": False,
+            "ping_ms": None,
             "version": version,
             "world_name": world_name,
         }
@@ -255,18 +304,25 @@ def get_minecraft_stats() -> dict[str, Any]:
             player_count, max_players, players = parse_list_response(list_raw)
             tps = _query_tps(mcr)
 
+            ping_host, mc_port = _resolve_ping_target(props, host, port)
+            ping_ms = measure_minecraft_latency_ms(ping_host, mc_port, timeout=1.5)
+            if ping_ms is None and mc_port != port:
+                ping_ms = measure_minecraft_latency_ms(ping_host, port, timeout=1.5)
+
             return {
                 "online": True,
                 "player_count": player_count,
                 "max_players": max_players,
                 "players": players,
                 "tps": tps,
+                "ping_ms": ping_ms,
                 "version": version,
                 "world_name": world_name,
             }
     except (MCRconException, OSError, TimeoutError, ValueError, Exception):
         return {
             "online": False,
+            "ping_ms": None,
             "version": version,
             "world_name": world_name,
         }

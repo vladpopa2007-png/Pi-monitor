@@ -246,13 +246,40 @@ class TestMinecraftRcon(unittest.TestCase):
             ):
                 with patch.object(mc_rcon, "_check_tcp_reachable", return_value=True):
                     with patch.object(mc_rcon, "MCRcon", return_value=mock_client):
-                        stats = mc_rcon.get_minecraft_stats()
-                        self.assertTrue(stats["online"])
-                        self.assertEqual(stats["player_count"], 1)
-                        self.assertEqual(stats["players"], ["Steve"])
-                        self.assertEqual(stats["tps"], 20.0)
-                        self.assertEqual(stats["version"], "1.21.1")
-                        self.assertEqual(stats["world_name"], "survival")
+                        with patch.object(mc_rcon, "measure_minecraft_latency_ms", return_value=1.4):
+                            stats = mc_rcon.get_minecraft_stats()
+                            self.assertTrue(stats["online"])
+                            self.assertEqual(stats["player_count"], 1)
+                            self.assertEqual(stats["players"], ["Steve"])
+                            self.assertEqual(stats["tps"], 20.0)
+                            self.assertEqual(stats["ping_ms"], 1.4)
+                            self.assertEqual(stats["version"], "1.21.1")
+                            self.assertEqual(stats["world_name"], "survival")
+
+    def test_minecraft_ping_test_utility(self):
+        mock_conn = MagicMock()
+        mock_conn.__enter__.return_value = mock_conn
+        mock_conn.__exit__.return_value = False
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            Path(tmpdir, "server.properties").write_text("server-port=25565\n", encoding="utf-8")
+            with patch.dict(
+                os.environ,
+                {"MC_SERVER_DIR": tmpdir, "RCON_HOST": "127.0.0.1", "RCON_PORT": "25575"},
+                clear=False,
+            ):
+                with patch.object(mc_rcon.socket, "create_connection", return_value=mock_conn) as sock_mock:
+                    res = asyncio.run(backend_main.ping_minecraft())
+                    self.assertTrue(res["online"])
+                    self.assertIsInstance(res["ping_ms"], float)
+                    self.assertGreaterEqual(res["ping_ms"], 0.1)
+                    self.assertEqual(res["port"], 25565)
+                    sock_mock.assert_called_once()
+
+                with patch.object(mc_rcon.socket, "create_connection", side_effect=OSError("refused")):
+                    offline_res = mc_rcon.run_minecraft_ping_test()
+                    self.assertFalse(offline_res["online"])
+                    self.assertIsNone(offline_res["ping_ms"])
 
 
 class TestBackendApiAndSecurity(unittest.TestCase):

@@ -5,11 +5,16 @@ import {
   appendHistoryPoint,
   buildSvgPath,
   DEFAULT_THRESHOLDS,
+  escapeCsvCell,
   evaluateAlertTransitions,
+  formatEventsCsv,
   formatUptime,
   generateInitialEvents,
   generateInitialHistory,
   isValidThresholds,
+  percentBarTone,
+  percentTone,
+  pingTone,
   summarizeHistory,
   tpsTone,
   validateThresholdDraft,
@@ -85,6 +90,9 @@ test('summarizeHistory and appendHistoryPoint respect nulls and maxlen cap', () 
   assert.equal(buf.length, 6);
   assert.equal(buf[0].timestamp, 2004);
   assert.equal(tpsTone(14.5, false), 'text-[#ef4444]');
+  assert.equal(pingTone(1.4, false), 'text-[#22c55e]');
+  assert.equal(pingTone(45.0, false), 'text-[#f59e0b]');
+  assert.equal(pingTone(120.0, true), 'text-[#b91c1c]');
 });
 
 test('critical event helpers prepend newest items, cap size, and edge-trigger alerts', () => {
@@ -117,4 +125,23 @@ test('critical event helpers prepend newest items, cap size, and edge-trigger al
     6005,
   );
   assert.equal(second.triggered.length, 0);
+});
+
+test('formatEventsCsv escapes quotes, commas, and neutralizes formula prefixes', () => {
+  assert.equal(escapeCsvCell('=CMD()'), `"'=CMD()"`);
+  assert.equal(escapeCsvCell('Server "alpha", restarted'), '"Server ""alpha"", restarted"');
+
+  const csv = formatEventsCsv([
+    {
+      id: '1',
+      timestamp: 1700000000,
+      severity: 'critical',
+      message: 'High CPU, "Hot" =alert',
+    },
+  ]);
+  const lines = csv.split('\n');
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0], 'timestamp_iso,local_time,severity,message');
+  assert.match(lines[1], /^"2023-11-14T22:13:20\.000Z","[^"]+","critical","High CPU, ""Hot"" =alert"$/);
+  assert.equal(formatEventsCsv([]), 'timestamp_iso,local_time,severity,message');
 });

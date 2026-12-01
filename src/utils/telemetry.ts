@@ -119,6 +119,12 @@ export function tpsTone(tps: number, isLight: boolean): string {
   return isLight ? 'text-[#b91c1c]' : 'text-[#ef4444]';
 }
 
+export function pingTone(pingMs: number, isLight: boolean): string {
+  if (pingMs < 20) return isLight ? 'text-[#15803d]' : 'text-[#22c55e]';
+  if (pingMs <= 80) return isLight ? 'text-[#b45309]' : 'text-[#f59e0b]';
+  return isLight ? 'text-[#b91c1c]' : 'text-[#ef4444]';
+}
+
 export function buildSvgPath(
   points: HistoryPoint[],
   accessor: (point: HistoryPoint) => number | null | undefined,
@@ -294,4 +300,26 @@ export function evaluateAlertTransitions(
     },
     triggered,
   };
+}
+
+export function escapeCsvCell(value: string): string {
+  const neutralized = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  const escaped = neutralized.replace(/"/g, '""');
+  return `"${escaped}"`;
+}
+
+export function formatEventsCsv(events: CriticalEvent[]): string {
+  const header = 'timestamp_iso,local_time,severity,message';
+  const rows = events.map((ev) => {
+    const dt = new Date(ev.timestamp * 1000);
+    const iso = dt.toISOString();
+    const localTime = formatTimeHMS(dt);
+    return [
+      escapeCsvCell(iso),
+      escapeCsvCell(localTime),
+      escapeCsvCell(ev.severity),
+      escapeCsvCell(ev.message),
+    ].join(',');
+  });
+  return [header, ...rows].join('\n');
 }
