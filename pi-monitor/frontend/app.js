@@ -51,6 +51,9 @@ const elements = {
   inputTempCrit: document.getElementById("input-temp-crit"),
   btnResetThresholds: document.getElementById("btn-reset-thresholds"),
   configFeedback: document.getElementById("config-feedback"),
+  eventsCount: document.getElementById("events-count"),
+  eventsList: document.getElementById("events-list"),
+  btnClearEvents: document.getElementById("btn-clear-events"),
   lastUpdated: document.getElementById("last-updated"),
   statusError: document.getElementById("status-error"),
   authDialog: document.getElementById("auth-dialog"),
@@ -74,6 +77,14 @@ let thresholds = { ...DEFAULT_THRESHOLDS };
 let lastSystemStats = null;
 let historyPoints = [];
 let activeSeries = "all";
+const MAX_EVENTS = 50;
+let eventLog = [];
+const dismissedEventIds = new Set();
+const alertState = {
+  cpuCrit: false,
+  tempCrit: false,
+  connLost: false,
+};
 
 function setTone(element, toneClass) {
   if (!element) {
@@ -384,17 +395,125 @@ function renderHistoryChart() {
   }
 }
 
+function addClientEvent(message, severity = "critical", id = null) {
+  const entry = {
+    id: id || `cli-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: Math.floor(Date.now() / 1000),
+    severity,
+    message,
+  };
+  if (dismissedEventIds.has(entry.id) || eventLog.some((e) => e.id === entry.id)) {
+    return;
+  }
+  eventLog = [entry, ...eventLog].slice(0, MAX_EVENTS);
+  renderEventsLog();
+}
+
+function mergeBackendEvents(serverEvents) {
+  if (!Array.isArray(serverEvents)) {
+    return;
+  }
+  const seen = new Set(eventLog.map((e) => e.id));
+  const merged = [...eventLog];
+  for (const ev of serverEvents) {
+    if (!ev || !ev.id || dismissedEventIds.has(ev.id) || seen.has(ev.id)) {
+      continue;
+    }
+    seen.add(ev.id);
+    merged.push({
+      id: String(ev.id),
+      timestamp: typeof ev.timestamp === "number" ? ev.timestamp : Math.floor(Date.now() / 1000),
+      severity: ev.severity === "critical" || ev.severity === "warn" ? ev.severity : "info",
+      message: String(ev.message || ""),
+    });
+  }
+  merged.sort((a, b) => b.timestamp - a.timestamp);
+  eventLog = merged.slice(0, MAX_EVENTS);
+  renderEventsLog();
+}
+
+function evaluateSystemThresholdEvents(system) {
+  if (!system) {
+    return;
+  }
+  if (typeof system.cpu_percent === "number") {
+    const isCrit = system.cpu_percent > thresholds.cpuCrit;
+    if (isCrit && !alertState.cpuCrit) {
+      alertState.cpuCrit = true;
+      addClientEvent(`High CPU usage alert triggered (${system.cpu_percent.toFixed(1)}%)`, "critical");
+    } else if (!isCrit) {
+      alertState.cpuCrit = false;
+    }
+  }
+  if (typeof system.cpu_temp_c === "number") {
+    const isTempCrit = system.cpu_temp_c > thresholds.tempCrit;
+    if (isTempCrit && !alertState.tempCrit) {
+      alertState.tempCrit = true;
+      addClientEvent(`High CPU temperature alert triggered (${system.cpu_temp_c.toFixed(1)}°C)`, "critical");
+    } else if (!isTempCrit) {
+      alertState.tempCrit = false;
+    }
+  }
+}
+
+function renderEventsLog() {
+  if (!elements.eventsList || !elements.eventsCount) {
+    return;
+  }
+  elements.eventsCount.textContent = `${eventLog.length} ${eventLog.length === 1 ? "entry" : "entries"}`;
+  elements.eventsList.replaceChildren();
+
+  if (eventLog.length === 0) {
+    const empty = document.createElement("li");
+    empty.className = "events-empty";
+    empty.textContent = "No critical events recorded";
+    elements.eventsList.appendChild(empty);
+    return;
+  }
+
+  for (const item of eventLog) {
+    const li = document.createElement("li");
+    li.className = "event-item";
+
+    const timeEl = document.createElement("time");
+    timeEl.className = "event-time";
+    timeEl.textContent = formatTimeHMS(new Date(item.timestamp * 1000));
+
+    const badge = document.createElement("span");
+    const sev = item.severity === "critical" ? "sev-critical" : item.severity === "warn" ? "sev-warn" : "sev-info";
+    badge.className = `event-badge ${sev}`;
+    badge.textContent = item.severity === "critical" ? "CRIT" : item.severity === "warn" ? "WARN" : "INFO";
+
+    const msg = document.createElement("span");
+    msg.className = "event-msg";
+    msg.textContent = item.message;
+
+    li.appendChild(timeEl);
+    li.appendChild(badge);
+    li.appendChild(msg);
+    elements.eventsList.appendChild(li);
+  }
+}
+
 function setConnectionError(message) {
   if (message) {
     elements.connectionBanner.hidden = false;
     elements.statusError.classList.remove("status-ok");
     elements.statusError.textContent = message;
     elements.statusError.hidden = false;
+    if (!alertState.connLost) {
+      alertState.connLost = true;
+      addClientEvent("Connection lost to Raspberry Pi backend", "critical");
+    }
   } else {
     elements.connectionBanner.hidden = true;
     elements.statusError.classList.remove("status-ok");
     elements.statusError.textContent = "";
     elements.statusError.hidden = true;
+    if (alertState.connLost) {
+      alertState.connLost = false;
+      addClientEvent("Connection restored to Raspberry Pi backend", "info");
+    }
   }
 }
 
@@ -427,6 +546,10 @@ async function fetchStats() {
     const data = await response.json();
     renderSystemStats(data.system);
     renderMinecraftStats(data.minecraft);
+    evaluateSystemThresholdEvents(data.system);
+    if (Array.isArray(data.events)) {
+      mergeBackendEvents(data.events);
+    }
 
     if (Array.isArray(data.history)) {
       historyPoints = data.history.slice(-MAX_LOCAL_HISTORY);
@@ -603,6 +726,10 @@ async function executeAction(action) {
     }
 
     showActionStatus(data.message || "Action completed", true);
+    addClientEvent(
+      action === "restart_server" ? "Server restarted" : "Raspberry Pi reboot initiated",
+      action === "restart_server" ? "warn" : "critical"
+    );
     if (action === "restart_server") {
       window.setTimeout(fetchStats, 2000);
     }
@@ -738,6 +865,7 @@ function handleThresholdSubmit(event) {
   saveThresholds(thresholds);
   if (lastSystemStats) {
     renderSystemStats(lastSystemStats);
+    evaluateSystemThresholdEvents(lastSystemStats);
   }
   showConfigFeedback("Saved to localStorage", false);
 }
@@ -748,6 +876,7 @@ function handleThresholdReset() {
   saveThresholds(thresholds);
   if (lastSystemStats) {
     renderSystemStats(lastSystemStats);
+    evaluateSystemThresholdEvents(lastSystemStats);
   }
   showConfigFeedback("Reset to defaults", false);
 }
@@ -777,6 +906,16 @@ function init() {
   if (elements.btnResetThresholds) {
     elements.btnResetThresholds.addEventListener("click", handleThresholdReset);
   }
+  if (elements.btnClearEvents) {
+    elements.btnClearEvents.addEventListener("click", () => {
+      for (const item of eventLog) {
+        dismissedEventIds.add(item.id);
+      }
+      eventLog = [];
+      renderEventsLog();
+    });
+  }
+  renderEventsLog();
 
   for (const btn of elements.historyFilterBtns) {
     btn.addEventListener("click", () => {

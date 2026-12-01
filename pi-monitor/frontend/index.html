@@ -206,6 +206,21 @@
           </div>
         </form>
       </section>
+
+      <section class="card events-card" aria-label="Critical events log">
+        <div class="events-head">
+          <div class="events-title-wrap">
+            <h2 class="events-title">Critical Events</h2>
+            <span id="events-count" class="events-count">0 entries</span>
+          </div>
+          <button type="button" id="btn-clear-events" class="events-clear-btn">
+            Clear
+          </button>
+        </div>
+        <ul id="events-list" class="events-list" aria-live="polite">
+          <li class="events-empty">No critical events recorded</li>
+        </ul>
+      </section>
     </main>
 
     <footer class="status-bar">

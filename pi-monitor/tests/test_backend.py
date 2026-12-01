@@ -259,6 +259,9 @@ class TestBackendApiAndSecurity(unittest.TestCase):
     def setUp(self):
         backend_main.ACTIVE_SESSIONS.clear()
         backend_main.METRICS_HISTORY.clear()
+        backend_main.EVENT_LOG.clear()
+        backend_main._STATE_FLAGS["mc_offline_alerted"] = False
+        backend_main._STATE_FLAGS["low_tps_alerted"] = False
         backend_main.LATEST_STATS = None
 
     def test_collect_stats_snapshot_and_history_buffer(self):
@@ -392,6 +395,49 @@ class TestBackendApiAndSecurity(unittest.TestCase):
                     )
                 )
             self.assertEqual(revoked_ctx.exception.status_code, 401)
+
+            # Verify events recorded by /action and exposed by /events
+            events_res = asyncio.run(backend_main.get_events())
+            messages = [ev["message"] for ev in events_res["events"]]
+            self.assertTrue(any("Raspberry Pi reboot initiated" in m for m in messages))
+            self.assertTrue(any("Server restarted" in m for m in messages))
+
+    def test_critical_events_on_offline_and_low_tps(self):
+        net_samples = iter(
+            [
+                SimpleNamespace(bytes_sent=1000, bytes_recv=1000),
+                SimpleNamespace(bytes_sent=2000, bytes_recv=2000),
+                SimpleNamespace(bytes_sent=3000, bytes_recv=3000),
+                SimpleNamespace(bytes_sent=4000, bytes_recv=4000),
+            ]
+        )
+        vm_mock = SimpleNamespace(used=2 * 1024**3, total=8 * 1024**3, percent=25.0)
+        disk_mock = SimpleNamespace(used=10 * 1024**3, total=60 * 1024**3, percent=16.7)
+
+        with patch.object(backend_main, "get_cpu_temperature", return_value=52.0):
+            with patch.object(backend_main.psutil, "cpu_percent", return_value=20.0):
+                with patch.object(backend_main.psutil, "net_io_counters", side_effect=lambda: next(net_samples)):
+                    with patch.object(backend_main.psutil, "virtual_memory", return_value=vm_mock):
+                        with patch.object(backend_main.psutil, "disk_usage", return_value=disk_mock):
+                            with patch.object(backend_main.psutil, "boot_time", return_value=1700000000.0):
+                                with patch.object(
+                                    backend_main,
+                                    "get_minecraft_stats",
+                                    return_value={"online": False},
+                                ):
+                                    snap_offline = asyncio.run(backend_main.collect_stats_snapshot(sample_seconds=0))
+
+                                with patch.object(
+                                    backend_main,
+                                    "get_minecraft_stats",
+                                    return_value={"online": True, "tps": 13.8},
+                                ):
+                                    snap_low_tps = asyncio.run(backend_main.collect_stats_snapshot(sample_seconds=0))
+
+        self.assertTrue(any("unreachable" in ev["message"] for ev in snap_offline["events"]))
+        msgs = [ev["message"] for ev in snap_low_tps["events"]]
+        self.assertTrue(any("back online" in m for m in msgs))
+        self.assertTrue(any("Low Minecraft TPS detected (13.8)" in m for m in msgs))
 
 
 if __name__ == "__main__":

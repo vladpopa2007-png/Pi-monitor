@@ -3,14 +3,19 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertThresholds,
+  AlertTransitionState,
+  appendCriticalEvent,
   appendHistoryPoint,
   buildSvgPath,
+  CriticalEvent,
   DEFAULT_THRESHOLDS,
+  evaluateAlertTransitions,
   formatTimeHMS,
   formatUptime,
+  generateInitialEvents,
   generateInitialHistory,
   HistoryPoint,
   HistorySeriesKey,
@@ -82,6 +87,8 @@ export default function App() {
 
   const [history, setHistory] = useState<HistoryPoint[]>(() => generateInitialHistory());
   const [activeSeries, setActiveSeries] = useState<HistorySeriesKey>('all');
+  const [events, setEvents] = useState<CriticalEvent[]>(() => generateInitialEvents());
+  const alertTransitionRef = useRef<AlertTransitionState>({ cpuCrit: false, tempCrit: false, lowTps: false });
 
   const [system, setSystem] = useState<SystemStats>({
     cpu_percent: 34.2,
@@ -153,6 +160,28 @@ export default function App() {
       window.clearInterval(statsTimer);
     };
   }, []);
+
+  useEffect(() => {
+    const result = evaluateAlertTransitions(
+      alertTransitionRef.current,
+      {
+        cpuPercent: system.cpu_percent,
+        cpuTempC: system.cpu_temp_c,
+        tps: minecraft.tps ?? 20,
+      },
+      thresholds,
+    );
+    alertTransitionRef.current = result.nextState;
+    if (result.triggered.length > 0) {
+      setEvents((prev) => {
+        let next = prev;
+        for (const ev of result.triggered) {
+          next = appendCriticalEvent(next, ev);
+        }
+        return next;
+      });
+    }
+  }, [system.cpu_percent, system.cpu_temp_c, minecraft.tps, thresholds]);
 
   const isLight = theme === 'light';
   const cardSurface = isLight ? 'border-[#71717a] bg-white' : 'border-[#2a2a2a] bg-[#1a1a1a]';
@@ -235,10 +264,27 @@ export default function App() {
   };
 
   const handleConfirm = () => {
+    const nowSec = Math.floor(Date.now() / 1000);
     if (pendingAction === 'restart_server') {
       setStatusMessage('Restart command previewed (authenticated POST /action runs on Raspberry Pi :8000)');
+      setEvents((prev) =>
+        appendCriticalEvent(prev, {
+          id: `act-restart-${Date.now()}`,
+          timestamp: nowSec,
+          severity: 'warn',
+          message: 'Server restarted',
+        }),
+      );
     } else if (pendingAction === 'reboot') {
       setStatusMessage('Reboot command previewed (authenticated POST /action runs on Raspberry Pi :8000)');
+      setEvents((prev) =>
+        appendCriticalEvent(prev, {
+          id: `act-reboot-${Date.now()}`,
+          timestamp: nowSec,
+          severity: 'critical',
+          message: 'Raspberry Pi reboot initiated',
+        }),
+      );
     }
     setPendingAction(null);
   };
@@ -622,6 +668,69 @@ export default function App() {
               </button>
             </div>
           </form>
+        </section>
+
+        <section className={`flex flex-col gap-2 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface}`} aria-label="Critical events log">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-baseline gap-2">
+              <h2 className="text-sm font-semibold">Critical Events</h2>
+              <span className={`font-mono text-xs tabular-nums ${mutedLabel}`}>
+                {events.length} {events.length === 1 ? 'entry' : 'entries'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEvents([])}
+              className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
+                isLight
+                  ? 'border-[#71717a] bg-transparent text-[#27272a] hover:bg-[#e4e4e7]'
+                  : 'border-[#2a2a2a] bg-transparent text-slate-400 hover:bg-[#222] hover:text-slate-100'
+              }`}
+            >
+              Clear
+            </button>
+          </div>
+          <ul
+            className={`flex max-h-[168px] flex-col gap-1.5 overflow-y-auto rounded-lg border px-2.5 py-2 ${
+              isLight ? 'border-[#71717a] bg-[#f4f4f5]' : 'border-[#2a2a2a] bg-[#111]'
+            }`}
+            aria-live="polite"
+          >
+            {events.length === 0 ? (
+              <li className={`py-1 text-xs ${mutedLabel}`}>No critical events recorded</li>
+            ) : (
+              events.map((ev) => {
+                const badgeClass =
+                  ev.severity === 'critical'
+                    ? isLight
+                      ? 'border-[#b91c1c] text-[#b91c1c]'
+                      : 'border-[#ef4444] text-[#ef4444]'
+                    : ev.severity === 'warn'
+                      ? isLight
+                        ? 'border-[#b45309] text-[#b45309]'
+                        : 'border-[#f59e0b] text-[#f59e0b]'
+                      : isLight
+                        ? 'border-[#15803d] text-[#15803d]'
+                        : 'border-[#22c55e] text-[#22c55e]';
+                return (
+                  <li
+                    key={ev.id}
+                    className={`flex items-baseline gap-2 border-b pb-1.5 text-xs last:border-b-0 last:pb-0 ${
+                      isLight ? 'border-[#d4d4d8]' : 'border-[#222]'
+                    }`}
+                  >
+                    <time className={`shrink-0 font-mono tabular-nums ${mutedLabel}`}>
+                      {formatTimeHMS(new Date(ev.timestamp * 1000))}
+                    </time>
+                    <span className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${badgeClass}`}>
+                      {ev.severity === 'critical' ? 'CRIT' : ev.severity === 'warn' ? 'WARN' : 'INFO'}
+                    </span>
+                    <span className="break-words">{ev.message}</span>
+                  </li>
+                );
+              })
+            )}
+          </ul>
         </section>
 
         <footer className={`flex flex-wrap items-center justify-between gap-2 border-t px-1 pt-2 text-xs ${isLight ? 'border-[#71717a]' : 'border-[#2a2a2a]'}`}>

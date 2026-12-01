@@ -1,10 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  appendCriticalEvent,
   appendHistoryPoint,
   buildSvgPath,
   DEFAULT_THRESHOLDS,
+  evaluateAlertTransitions,
   formatUptime,
+  generateInitialEvents,
   generateInitialHistory,
   isValidThresholds,
   summarizeHistory,
@@ -82,4 +85,36 @@ test('summarizeHistory and appendHistoryPoint respect nulls and maxlen cap', () 
   assert.equal(buf.length, 6);
   assert.equal(buf[0].timestamp, 2004);
   assert.equal(tpsTone(14.5, false), 'text-[#ef4444]');
+});
+
+test('critical event helpers prepend newest items, cap size, and edge-trigger alerts', () => {
+  const initial = generateInitialEvents(5000);
+  assert.equal(initial.length, 4);
+
+  const updated = appendCriticalEvent(
+    initial,
+    { id: 'ev-new', timestamp: 5100, severity: 'warn', message: 'Server restarted' },
+    4,
+  );
+  assert.equal(updated.length, 4);
+  assert.equal(updated[0].id, 'ev-new');
+
+  const first = evaluateAlertTransitions(
+    { cpuCrit: false, tempCrit: false, lowTps: false },
+    { cpuPercent: 85.4, cpuTempC: 77.2, tps: 19.5 },
+    DEFAULT_THRESHOLDS,
+    6000,
+  );
+  assert.equal(first.triggered.length, 2);
+  assert.equal(first.nextState.cpuCrit, true);
+  assert.equal(first.nextState.tempCrit, true);
+
+  // Staying above threshold on the next tick does not spam duplicate events
+  const second = evaluateAlertTransitions(
+    first.nextState,
+    { cpuPercent: 86.0, cpuTempC: 78.0, tps: 19.5 },
+    DEFAULT_THRESHOLDS,
+    6005,
+  );
+  assert.equal(second.triggered.length, 0);
 });

@@ -31,11 +31,33 @@ DEFAULT_TRUSTED_CIDRS = (
     "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7,fe80::/10"
 )
 HISTORY_MAX_POINTS = 120
+EVENT_LOG_MAX_ITEMS = 50
 MAX_SESSIONS = 32
 
 METRICS_HISTORY: deque[dict[str, Any]] = deque(maxlen=HISTORY_MAX_POINTS)
+EVENT_LOG: deque[dict[str, Any]] = deque(maxlen=EVENT_LOG_MAX_ITEMS)
 ACTIVE_SESSIONS: dict[str, float] = {}
 LATEST_STATS: dict[str, Any] | None = None
+_EVENT_SEQ = 0
+_STATE_FLAGS: dict[str, bool] = {
+    "mc_offline_alerted": False,
+    "low_tps_alerted": False,
+}
+
+
+def _record_event(message: str, severity: str = "info", event_type: str = "system", timestamp: int | None = None) -> dict[str, Any]:
+    """Append a structured event to the rolling in-memory critical event log."""
+    global _EVENT_SEQ
+    _EVENT_SEQ += 1
+    entry = {
+        "id": f"srv-{_EVENT_SEQ}",
+        "timestamp": int(time.time()) if timestamp is None else timestamp,
+        "severity": severity,
+        "type": event_type,
+        "message": message,
+    }
+    EVENT_LOG.appendleft(entry)
+    return entry
 
 
 def _get_session_ttl() -> int:
@@ -182,7 +204,23 @@ async def collect_stats_snapshot(sample_seconds: float = 1.0) -> dict[str, Any]:
         minecraft = {"online": False}
 
     now_ts = int(time.time())
-    mc_tps = minecraft.get("tps") if minecraft.get("online") else None
+    mc_online = bool(minecraft.get("online"))
+    mc_tps = minecraft.get("tps") if mc_online else None
+
+    if not mc_online and not _STATE_FLAGS["mc_offline_alerted"]:
+        _STATE_FLAGS["mc_offline_alerted"] = True
+        _record_event("Minecraft server unreachable via RCON", severity="critical", event_type="minecraft", timestamp=now_ts)
+    elif mc_online and _STATE_FLAGS["mc_offline_alerted"]:
+        _STATE_FLAGS["mc_offline_alerted"] = False
+        _record_event("Minecraft server back online", severity="info", event_type="minecraft", timestamp=now_ts)
+
+    if isinstance(mc_tps, (int, float)) and mc_tps < 15.0:
+        if not _STATE_FLAGS["low_tps_alerted"]:
+            _STATE_FLAGS["low_tps_alerted"] = True
+            _record_event(f"Low Minecraft TPS detected ({mc_tps:.1f})", severity="critical", event_type="minecraft", timestamp=now_ts)
+    else:
+        _STATE_FLAGS["low_tps_alerted"] = False
+
     METRICS_HISTORY.append(
         {
             "timestamp": now_ts,
@@ -215,6 +253,7 @@ async def collect_stats_snapshot(sample_seconds: float = 1.0) -> dict[str, Any]:
         },
         "minecraft": minecraft,
         "history": list(METRICS_HISTORY),
+        "events": list(EVENT_LOG),
     }
     LATEST_STATS = snapshot
     return snapshot
@@ -270,9 +309,9 @@ class ActionRequest(BaseModel):
 
 @app.get("/stats")
 async def get_stats() -> dict[str, Any]:
-    """Return latest Raspberry Pi system metrics, Minecraft status, and rolling history."""
+    """Return latest Raspberry Pi system metrics, Minecraft status, rolling history, and recent events."""
     if LATEST_STATS is not None:
-        return {**LATEST_STATS, "history": list(METRICS_HISTORY)}
+        return {**LATEST_STATS, "history": list(METRICS_HISTORY), "events": list(EVENT_LOG)}
     return await collect_stats_snapshot(sample_seconds=1.0)
 
 
@@ -280,6 +319,12 @@ async def get_stats() -> dict[str, Any]:
 async def get_history() -> dict[str, Any]:
     """Return the rolling history buffer of CPU, temperature, and TPS samples."""
     return {"history": list(METRICS_HISTORY)}
+
+
+@app.get("/events")
+async def get_events() -> dict[str, Any]:
+    """Return recent critical system and Minecraft events."""
+    return {"events": list(EVENT_LOG)}
 
 
 @app.post("/auth/login")
@@ -352,6 +397,7 @@ async def perform_action(
             err_detail = result.stderr.strip() or result.stdout.strip() or "systemctl restart failed"
             raise HTTPException(status_code=500, detail=err_detail)
 
+        _record_event(f"Server restarted (service '{service_name}')", severity="warn", event_type="action")
         return {
             "status": "ok",
             "action": "restart_server",
@@ -359,6 +405,7 @@ async def perform_action(
         }
 
     if payload.action == "reboot":
+        _record_event("Raspberry Pi reboot initiated", severity="critical", event_type="action")
         background_tasks.add_task(_delayed_reboot)
         return {
             "status": "ok",

@@ -194,3 +194,104 @@ export function generateInitialHistory(nowSeconds = Math.floor(Date.now() / 1000
   }
   return points;
 }
+
+export type EventSeverity = 'critical' | 'warn' | 'info';
+
+export interface CriticalEvent {
+  id: string;
+  timestamp: number;
+  severity: EventSeverity;
+  message: string;
+}
+
+export interface AlertTransitionState {
+  cpuCrit: boolean;
+  tempCrit: boolean;
+  lowTps: boolean;
+}
+
+export const MAX_CRITICAL_EVENTS = 50;
+
+export function appendCriticalEvent(
+  events: CriticalEvent[],
+  nextEvent: CriticalEvent,
+  maxEvents = MAX_CRITICAL_EVENTS,
+): CriticalEvent[] {
+  const deduped = events.filter((ev) => ev.id !== nextEvent.id);
+  return [nextEvent, ...deduped].slice(0, maxEvents);
+}
+
+export function generateInitialEvents(nowSeconds = Math.floor(Date.now() / 1000)): CriticalEvent[] {
+  return [
+    {
+      id: 'seed-1',
+      timestamp: nowSeconds - 115,
+      severity: 'critical',
+      message: 'High CPU temperature alert triggered (76.4°C)',
+    },
+    {
+      id: 'seed-2',
+      timestamp: nowSeconds - 420,
+      severity: 'warn',
+      message: 'Server restarted',
+    },
+    {
+      id: 'seed-3',
+      timestamp: nowSeconds - 890,
+      severity: 'critical',
+      message: 'Low Minecraft TPS detected (14.4)',
+    },
+    {
+      id: 'seed-4',
+      timestamp: nowSeconds - 1540,
+      severity: 'info',
+      message: 'Minecraft server back online',
+    },
+  ];
+}
+
+export function evaluateAlertTransitions(
+  prev: AlertTransitionState,
+  metrics: { cpuPercent: number; cpuTempC: number; tps: number },
+  thresholds: AlertThresholds,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): { nextState: AlertTransitionState; triggered: CriticalEvent[] } {
+  const triggered: CriticalEvent[] = [];
+  const nextCpuCrit = metrics.cpuPercent > thresholds.cpuCrit;
+  const nextTempCrit = metrics.cpuTempC > thresholds.tempCrit;
+  const nextLowTps = metrics.tps < 15;
+
+  if (nextCpuCrit && !prev.cpuCrit) {
+    triggered.push({
+      id: `cpu-${nowSeconds}`,
+      timestamp: nowSeconds,
+      severity: 'critical',
+      message: `High CPU usage alert triggered (${metrics.cpuPercent.toFixed(1)}%)`,
+    });
+  }
+  if (nextTempCrit && !prev.tempCrit) {
+    triggered.push({
+      id: `temp-${nowSeconds}`,
+      timestamp: nowSeconds,
+      severity: 'critical',
+      message: `High CPU temperature alert triggered (${metrics.cpuTempC.toFixed(1)}°C)`,
+    });
+  }
+  if (nextLowTps && !prev.lowTps) {
+    triggered.push({
+      id: `tps-${nowSeconds}`,
+      timestamp: nowSeconds,
+      severity: 'critical',
+      message: `Low Minecraft TPS detected (${metrics.tps.toFixed(1)})`,
+    });
+  }
+
+  return {
+    nextState: {
+      cpuCrit: nextCpuCrit,
+      tempCrit: nextTempCrit,
+      lowTps: nextLowTps,
+    },
+    triggered,
+  };
+}
