@@ -13,6 +13,8 @@
   --bg-card: #1a1a1a;
   --bg-elevated: #222222;
   --border-color: #2a2a2a;
+  --track-bg: #262626;
+  --tps-box-bg: #111111;
   --text-primary: #f1f5f9;
   --text-secondary: #94a3b8;
   --text-muted: #64748b;
@@ -20,8 +22,60 @@
   --color-warn: #f59e0b;
   --color-crit: #ef4444;
   --color-muted: #52525b;
+  --banner-bg: #2b1414;
+  --banner-border: #5c2121;
+  --banner-text: #fca5a5;
+  --btn-restart-bg: #1a1a1a;
+  --btn-restart-border: #4a3714;
+  --btn-restart-text: #fbbf24;
+  --btn-restart-hover-bg: #241b0c;
+  --btn-restart-hover-border: #78561d;
+  --btn-reboot-bg: #1a1a1a;
+  --btn-reboot-border: #4c1d1d;
+  --btn-reboot-text: #f87171;
+  --btn-reboot-hover-bg: #261111;
+  --btn-reboot-hover-border: #7f2929;
+  --status-error-text: #fca5a5;
+  --status-ok-text: #86efac;
+  --dialog-confirm-bg: #7f1d1d;
+  --dialog-confirm-border: #991b1b;
+  --dialog-confirm-text: #fef2f2;
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+:root[data-theme="light"] {
+  --bg-page: #f4f4f5;
+  --bg-card: #ffffff;
+  --bg-elevated: #e4e4e7;
+  --border-color: #71717a;
+  --track-bg: #d4d4d8;
+  --tps-box-bg: #f4f4f5;
+  --text-primary: #09090b;
+  --text-secondary: #27272a;
+  --text-muted: #52525b;
+  --color-good: #15803d;
+  --color-warn: #b45309;
+  --color-crit: #b91c1c;
+  --color-muted: #52525b;
+  --banner-bg: #fee2e2;
+  --banner-border: #b91c1c;
+  --banner-text: #7f1d1d;
+  --btn-restart-bg: #fef3c7;
+  --btn-restart-border: #b45309;
+  --btn-restart-text: #78350f;
+  --btn-restart-hover-bg: #fde68a;
+  --btn-restart-hover-border: #92400e;
+  --btn-reboot-bg: #fee2e2;
+  --btn-reboot-border: #b91c1c;
+  --btn-reboot-text: #7f1d1d;
+  --btn-reboot-hover-bg: #fecaca;
+  --btn-reboot-hover-border: #991b1b;
+  --status-error-text: #b91c1c;
+  --status-ok-text: #15803d;
+  --dialog-confirm-bg: #b91c1c;
+  --dialog-confirm-border: #991b1b;
+  --dialog-confirm-text: #ffffff;
 }
 
 html,
@@ -33,14 +87,15 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   min-height: 100vh;
+  transition: background-color 0.25s ease, color 0.25s ease;
 }
 
 .connection-banner {
-  background-color: #2b1414;
-  border-bottom: 1px solid #5c2121;
-  color: #fca5a5;
+  background-color: var(--banner-bg);
+  border-bottom: 1px solid var(--banner-border);
+  color: var(--banner-text);
   font-size: 0.8125rem;
-  font-weight: 500;
+  font-weight: 600;
   padding: 8px 16px;
   text-align: center;
 }
@@ -105,6 +160,30 @@ body {
   background-color: var(--border-color);
 }
 
+.theme-toggle {
+  appearance: none;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  padding: 5px 10px;
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.theme-toggle:hover {
+  background-color: var(--bg-page);
+}
+
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
 .main-content {
   display: flex;
   flex-direction: column;
@@ -116,6 +195,7 @@ body {
   border: 1px solid var(--border-color);
   border-radius: 10px;
   padding: 14px 16px;
+  transition: background-color 0.25s ease, border-color 0.25s ease;
 }
 
 .stats-grid {
@@ -164,7 +244,7 @@ body {
 .progress-track {
   width: 100%;
   height: 5px;
-  background-color: #262626;
+  background-color: var(--track-bg);
   border-radius: 999px;
   overflow: hidden;
   margin-top: auto;
@@ -323,7 +403,7 @@ body {
   align-items: baseline;
   gap: 6px;
   padding: 4px 10px;
-  background-color: var(--bg-page);
+  background-color: var(--tps-box-bg);
   border: 1px solid var(--border-color);
   border-radius: 6px;
 }
@@ -430,23 +510,25 @@ body {
 }
 
 .btn-restart {
-  border-color: #4a3714;
-  color: #fbbf24;
+  background-color: var(--btn-restart-bg);
+  border-color: var(--btn-restart-border);
+  color: var(--btn-restart-text);
 }
 
 .btn-restart:hover:not(:disabled) {
-  background-color: #241b0c;
-  border-color: #78561d;
+  background-color: var(--btn-restart-hover-bg);
+  border-color: var(--btn-restart-hover-border);
 }
 
 .btn-reboot {
-  border-color: #4c1d1d;
-  color: #f87171;
+  background-color: var(--btn-reboot-bg);
+  border-color: var(--btn-reboot-border);
+  color: var(--btn-reboot-text);
 }
 
 .btn-reboot:hover:not(:disabled) {
-  background-color: #261111;
-  border-color: #7f2929;
+  background-color: var(--btn-reboot-hover-bg);
+  border-color: var(--btn-reboot-hover-border);
 }
 
 .status-bar {
@@ -467,12 +549,12 @@ body {
 }
 
 .status-error {
-  color: #fca5a5;
-  font-weight: 500;
+  color: var(--status-error-text);
+  font-weight: 600;
 }
 
 .status-error.status-ok {
-  color: #86efac;
+  color: var(--status-ok-text);
 }
 
 .confirm-dialog {
@@ -533,9 +615,9 @@ body {
 }
 
 .dialog-btn-confirm {
-  background-color: #7f1d1d;
-  border-color: #991b1b;
-  color: #fef2f2;
+  background-color: var(--dialog-confirm-bg);
+  border-color: var(--dialog-confirm-border);
+  color: var(--dialog-confirm-text);
 }
 
 /* Compact layout tuned for 480x320 Raspberry Pi displays */
@@ -564,7 +646,7 @@ body {
   }
 
   .header-meta {
-    gap: 8px;
+    gap: 6px;
   }
 
   .meta-label {
@@ -573,6 +655,11 @@ body {
 
   .meta-value {
     font-size: 0.75rem;
+  }
+
+  .theme-toggle {
+    padding: 2px 7px;
+    font-size: 0.625rem;
   }
 
   .stats-grid {

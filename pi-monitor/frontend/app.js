@@ -1,6 +1,7 @@
 const ACTION_SECRET = "change-me-to-a-strong-secret";
 const REFRESH_INTERVAL_MS = 5000;
 const FETCH_TIMEOUT_MS = 4500;
+const THEME_STORAGE_KEY = "pi-monitor-theme";
 
 const TONE_CLASSES = ["tone-good", "tone-warn", "tone-crit", "tone-muted"];
 
@@ -8,6 +9,7 @@ const elements = {
   connectionBanner: document.getElementById("connection-banner"),
   liveClock: document.getElementById("live-clock"),
   uptimeValue: document.getElementById("uptime-value"),
+  themeToggle: document.getElementById("theme-toggle"),
   cpuValue: document.getElementById("cpu-value"),
   cpuBar: document.getElementById("cpu-bar"),
   ramPercent: document.getElementById("ram-percent"),
@@ -369,7 +371,44 @@ async function executeAction(action) {
   }
 }
 
+function loadSavedTheme() {
+  try {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return saved === "light" ? "light" : "dark";
+  } catch {
+    return "dark";
+  }
+}
+
+function applyTheme(theme) {
+  const isLight = theme === "light";
+  document.documentElement.dataset.theme = isLight ? "light" : "dark";
+  if (elements.themeToggle) {
+    elements.themeToggle.textContent = isLight ? "Dark mode" : "Light mode";
+    elements.themeToggle.setAttribute("aria-pressed", String(isLight));
+    elements.themeToggle.setAttribute(
+      "aria-label",
+      isLight ? "Switch to dark mode" : "Switch to high-contrast light mode"
+    );
+  }
+  try {
+    window.localStorage.setItem(THEME_STORAGE_KEY, isLight ? "light" : "dark");
+  } catch {
+    // Ignore storage errors in restricted browser contexts.
+  }
+}
+
+function toggleTheme() {
+  const current = document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  applyTheme(current === "light" ? "dark" : "light");
+}
+
 function init() {
+  applyTheme(loadSavedTheme());
+  if (elements.themeToggle) {
+    elements.themeToggle.addEventListener("click", toggleTheme);
+  }
+
   updateClock();
   window.setInterval(updateClock, 1000);
 

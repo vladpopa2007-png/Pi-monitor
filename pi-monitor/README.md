@@ -1,6 +1,21 @@
 # Pi Monitor
 
-A lightweight, dark-themed Raspberry Pi system and Minecraft server monitor built with FastAPI, `psutil`, `mcrcon`, and vanilla HTML/CSS/JS. Designed to run on Raspberry Pi OS and fit both desktop browsers and small 480×320 Pi displays.
+A lightweight Raspberry Pi system and Minecraft server remote monitoring dashboard built with **FastAPI**, **`psutil`**, **`mcrcon`**, and **vanilla HTML/CSS/JS**. Designed for Raspberry Pi OS (Debian-based) and tuned for both desktop browsers and compact **480×320** Pi displays.
+
+## Features
+
+- **System Telemetry (`GET /stats`)**: CPU %, RAM used/total & %, root disk (`/`) used/total & %, CPU temperature (`/sys/class/thermal/thermal_zone0/temp`), 1-second diffed network upload/download (`MB/s`), and uptime.
+- **Minecraft Server Telemetry (`mcrcon`)**: Online/offline indicator, world name & server version (`server.properties` / `version_history.json`), online player count + name pills (`list`), and TPS (`forge tps`, `mspt`, or `tps` with graceful fallback).
+- **Protected Actions (`POST /action`)**: Confirmation-gated **Restart server** and **Reboot Pi** buttons authenticated with `X-Action-Secret`.
+- **Theme Toggle & Compact Layout**: Switch between **Dark mode** (default) and **High-Contrast Light mode** (saved in `localStorage`) with full support for 480×320 Pi screens and zero external dependencies.
+
+## Color Thresholds
+
+| Metric | Green | Amber | Red |
+| --- | --- | --- | --- |
+| **CPU / RAM / Disk** | `< 60%` | `60% – 80%` | `> 80%` |
+| **CPU Temperature** | `< 60°C` | `60°C – 75°C` | `> 75°C` |
+| **Minecraft TPS** | `≥ 18.0` | `15.0 – 17.9` | `< 15.0` |
 
 ## 1. Install Dependencies
 
@@ -106,3 +121,17 @@ Open a browser on any device on your local network and visit:
 ```text
 http://<pi-ip>:8000
 ```
+
+## Environment Variables & API
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `RCON_HOST` | `localhost` | Minecraft RCON host |
+| `RCON_PORT` | `25575` | Minecraft RCON port |
+| `RCON_PASSWORD` | `""` | RCON password from `server.properties` |
+| `ACTION_SECRET` | `""` | Shared secret checked via `X-Action-Secret` on `POST /action` |
+| `MC_SERVER_DIR` | `""` | Path to Minecraft server directory |
+| `MC_SERVICE_NAME` | `minecraft` | `systemd` service name for the Minecraft server |
+
+- `GET /stats`: Returns system metrics and Minecraft status (`{"online": false}` if RCON is unavailable).
+- `POST /action`: Accepts `{"action": "restart_server"}` or `{"action": "reboot"}` with header `X-Action-Secret`.
