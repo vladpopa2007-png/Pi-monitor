@@ -62,6 +62,7 @@ def _ensure_dependency_stubs() -> None:
             )
             psutil_mod.boot_time = lambda: 1700000000.0
             psutil_mod.sensors_temperatures = lambda: {}
+            psutil_mod.sensors_battery = lambda: None
             sys.modules["psutil"] = psutil_mod
 
     if "pydantic" not in sys.modules:
@@ -289,6 +290,8 @@ class TestBackendApiAndSecurity(unittest.TestCase):
         backend_main.EVENT_LOG.clear()
         backend_main._STATE_FLAGS["mc_offline_alerted"] = False
         backend_main._STATE_FLAGS["low_tps_alerted"] = False
+        backend_main._STATE_FLAGS["low_battery_alerted"] = False
+        backend_main._STATE_FLAGS["undervoltage_alerted"] = False
         backend_main.LATEST_STATS = None
 
     def test_collect_stats_snapshot_and_history_buffer(self):
@@ -323,11 +326,113 @@ class TestBackendApiAndSecurity(unittest.TestCase):
             self.assertEqual(snapshot["system"]["cpu_temp_c"], 54.3)
             self.assertEqual(snapshot["system"]["ram"]["percent"], 50.0)
             self.assertEqual(snapshot["system"]["disk"]["percent"], 33.3)
+            self.assertIn("battery", snapshot["system"])
             self.assertGreater(snapshot["system"]["network"]["upload_mb_s"], 0.0)
             self.assertEqual(len(snapshot["history"]), 1)
             self.assertEqual(snapshot["history"][0]["tps"], 19.6)
         finally:
             thermal_path.unlink(missing_ok=True)
+
+    def test_battery_health_sysfs_psutil_upsc_and_alerts(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            bat = root / "BAT0"
+            bat.mkdir()
+            (bat / "type").write_text("Battery\n", encoding="utf-8")
+            (bat / "present").write_text("1\n", encoding="utf-8")
+            (bat / "capacity").write_text("84\n", encoding="utf-8")
+            (bat / "status").write_text("Charging\n", encoding="utf-8")
+            (bat / "voltage_now").write_text("4180000\n", encoding="utf-8")
+            (bat / "charge_full").write_text("4500000\n", encoding="utf-8")
+            (bat / "charge_full_design").write_text("5000000\n", encoding="utf-8")
+
+            with patch.object(backend_main, "POWER_SUPPLY_PATH", root):
+                with patch.object(backend_main, "_get_vcgencmd_undervoltage", return_value=False):
+                    health = backend_main.get_battery_health()
+
+            self.assertTrue(health["available"])
+            self.assertEqual(health["percent"], 84.0)
+            self.assertEqual(health["status"], "Charging")
+            self.assertEqual(health["health"], "Good")
+            self.assertTrue(health["plugged_in"])
+            self.assertEqual(health["voltage_v"], 4.18)
+            self.assertFalse(health["undervoltage"])
+            self.assertEqual(health["source"], "sysfs")
+
+            # Fallback to AC Mains only when no Battery/UPS exists
+            bat_dis = root / "AC"
+            bat_dis.mkdir()
+            (bat_dis / "type").write_text("Mains\n", encoding="utf-8")
+            (bat_dis / "online").write_text("1\n", encoding="utf-8")
+            for p in bat.iterdir():
+                p.unlink()
+            bat.rmdir()
+
+            with patch.object(backend_main, "POWER_SUPPLY_PATH", root):
+                with patch.object(backend_main, "_get_vcgencmd_undervoltage", return_value=None):
+                    with patch.object(backend_main.psutil, "sensors_battery", return_value=None, create=True):
+                        ac_only = backend_main.get_battery_health()
+            self.assertFalse(ac_only["available"])
+            self.assertEqual(ac_only["status"], "AC Power")
+            self.assertEqual(ac_only["source"], "none")
+
+        # Test upsc (NUT) parsing
+        upsc_stdout = (
+            "battery.charge: 42\n"
+            "battery.voltage: 12.10\n"
+            "battery.runtime: 960\n"
+            "ups.status: OB DISCHRG\n"
+        )
+        with patch.object(backend_main, "POWER_SUPPLY_PATH", Path("/nonexistent_power_supply")):
+            with patch.dict(os.environ, {"UPS_NAME": "myups@localhost"}, clear=False):
+                with patch.object(backend_main.shutil, "which", return_value="/usr/bin/upsc"):
+                    with patch.object(
+                        backend_main.subprocess,
+                        "run",
+                        return_value=SimpleNamespace(returncode=0, stdout=upsc_stdout, stderr=""),
+                    ):
+                        upsc_health = backend_main.get_battery_health()
+        self.assertTrue(upsc_health["available"])
+        self.assertEqual(upsc_health["percent"], 42.0)
+        self.assertEqual(upsc_health["status"], "Discharging")
+        self.assertFalse(upsc_health["plugged_in"])
+        self.assertEqual(upsc_health["voltage_v"], 12.1)
+        self.assertEqual(upsc_health["secs_left"], 960)
+        self.assertEqual(upsc_health["source"], "upsc")
+
+        # Test low battery + undervoltage alert events in snapshot
+        net_samples = iter(
+            [
+                SimpleNamespace(bytes_sent=1000, bytes_recv=1000),
+                SimpleNamespace(bytes_sent=2000, bytes_recv=2000),
+            ]
+        )
+        vm_mock = SimpleNamespace(used=2 * 1024**3, total=8 * 1024**3, percent=25.0)
+        disk_mock = SimpleNamespace(used=10 * 1024**3, total=60 * 1024**3, percent=16.7)
+        low_bat = {
+            "available": True,
+            "percent": 14.0,
+            "status": "Discharging",
+            "health": "Low",
+            "plugged_in": False,
+            "voltage_v": 3.52,
+            "secs_left": 180,
+            "undervoltage": True,
+            "source": "sysfs",
+        }
+        with patch.object(backend_main, "get_cpu_temperature", return_value=50.0):
+            with patch.object(backend_main, "get_battery_health", return_value=low_bat):
+                with patch.object(backend_main.psutil, "cpu_percent", return_value=20.0):
+                    with patch.object(backend_main.psutil, "net_io_counters", side_effect=lambda: next(net_samples)):
+                        with patch.object(backend_main.psutil, "virtual_memory", return_value=vm_mock):
+                            with patch.object(backend_main.psutil, "disk_usage", return_value=disk_mock):
+                                with patch.object(backend_main.psutil, "boot_time", return_value=1700000000.0):
+                                    with patch.object(backend_main, "get_minecraft_stats", return_value={"online": True, "tps": 20.0}):
+                                        snap = asyncio.run(backend_main.collect_stats_snapshot(sample_seconds=0))
+
+        msgs = [ev["message"] for ev in snap["events"]]
+        self.assertTrue(any("Low UPS battery alert (14%)" in m for m in msgs))
+        self.assertTrue(any("Raspberry Pi undervoltage detected" in m for m in msgs))
 
     def test_trusted_ip_cidr_validation(self):
         with patch.dict(os.environ, {"TRUSTED_CIDRS": "127.0.0.1/32,192.168.1.0/24"}, clear=False):

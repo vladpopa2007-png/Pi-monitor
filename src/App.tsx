@@ -9,10 +9,14 @@ import {
   AlertTransitionState,
   appendCriticalEvent,
   appendHistoryPoint,
+  batteryBarTone,
+  BatteryHealth,
+  batteryTone,
   buildSvgPath,
   CriticalEvent,
   DEFAULT_THRESHOLDS,
   evaluateAlertTransitions,
+  formatBatteryDetails,
   formatEventsCsv,
   formatTimeHMS,
   formatUptime,
@@ -36,6 +40,7 @@ interface SystemStats {
   ram: { used_gb: number; total_gb: number; percent: number };
   disk: { used_gb: number; total_gb: number; percent: number };
   cpu_temp_c: number;
+  battery: BatteryHealth;
   network: { upload_mb_s: number; download_mb_s: number };
   uptime_seconds: number;
 }
@@ -91,13 +96,30 @@ export default function App() {
   const [history, setHistory] = useState<HistoryPoint[]>(() => generateInitialHistory());
   const [activeSeries, setActiveSeries] = useState<HistorySeriesKey>('all');
   const [events, setEvents] = useState<CriticalEvent[]>(() => generateInitialEvents());
-  const alertTransitionRef = useRef<AlertTransitionState>({ cpuCrit: false, tempCrit: false, lowTps: false });
+  const alertTransitionRef = useRef<AlertTransitionState>({
+    cpuCrit: false,
+    tempCrit: false,
+    lowTps: false,
+    lowBattery: false,
+    undervoltage: false,
+  });
 
   const [system, setSystem] = useState<SystemStats>({
     cpu_percent: 34.2,
     ram: { used_gb: 3.62, total_gb: 7.82, percent: 46.3 },
     disk: { used_gb: 21.8, total_gb: 59.8, percent: 36.5 },
     cpu_temp_c: 50.4,
+    battery: {
+      available: true,
+      percent: 91.0,
+      status: 'Charging',
+      health: 'Good',
+      plugged_in: true,
+      voltage_v: 4.16,
+      secs_left: null,
+      undervoltage: false,
+      source: 'sysfs',
+    },
     network: { upload_mb_s: 0.84, download_mb_s: 0.31 },
     uptime_seconds: 312450,
   });
@@ -146,11 +168,22 @@ export default function App() {
           }),
         );
 
+        const nextBatPct = Number(
+          Math.min(100, Math.max(82, (prev.battery.percent ?? 91) + (Math.random() * 0.6 - 0.1))).toFixed(1),
+        );
+        const nextBatVoltage = Number((4.08 + (nextBatPct / 100) * 0.12).toFixed(2));
+
         return {
           ...prev,
           cpu_percent: cpu,
           ram: { ...prev.ram, used_gb: ramUsed, percent: ramPercent },
           cpu_temp_c: temp,
+          battery: {
+            ...prev.battery,
+            percent: nextBatPct,
+            status: nextBatPct >= 99.5 ? 'Full' : 'Charging',
+            voltage_v: nextBatVoltage,
+          },
           network: {
             upload_mb_s: Number(Math.max(0.05, Math.random() * 2.2).toFixed(2)),
             download_mb_s: Number(Math.max(0.05, Math.random() * 1.4).toFixed(2)),
@@ -174,6 +207,7 @@ export default function App() {
         cpuPercent: system.cpu_percent,
         cpuTempC: system.cpu_temp_c,
         tps: minecraft.tps ?? 20,
+        battery: system.battery,
       },
       thresholds,
     );
@@ -187,7 +221,7 @@ export default function App() {
         return next;
       });
     }
-  }, [system.cpu_percent, system.cpu_temp_c, minecraft.tps, thresholds]);
+  }, [system.cpu_percent, system.cpu_temp_c, system.battery, minecraft.tps, thresholds]);
 
   const isLight = theme === 'light';
   const cardSurface = isLight ? 'border-[#71717a] bg-white' : 'border-[#2a2a2a] bg-[#1a1a1a]';
@@ -434,6 +468,45 @@ export default function App() {
               <div
                 className={`h-full rounded-full transition-all duration-300 ${tempBarTone(system.cpu_temp_c, isLight, thresholds.tempWarn, thresholds.tempCrit)}`}
                 style={{ width: `${Math.min(100, (system.cpu_temp_c / 95) * 100)}%` }}
+              />
+            </div>
+          </article>
+
+          <article className={`col-span-2 flex flex-col gap-2 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface}`} aria-label="Battery health">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`text-xs font-semibold uppercase tracking-wider ${mutedLabel}`}>Battery Health</span>
+                <span
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-bold uppercase ${
+                    isLight ? 'border-[#71717a] bg-[#f4f4f5]' : 'border-[#2a2a2a] bg-[#111]'
+                  } ${batteryTone(system.battery, isLight)}`}
+                >
+                  {system.battery.undervoltage === true ? 'Undervoltage' : system.battery.status}
+                </span>
+              </div>
+              <span className={`font-mono text-xl font-bold tabular-nums transition-colors duration-300 ${batteryTone(system.battery, isLight)}`}>
+                {system.battery.available && typeof system.battery.percent === 'number'
+                  ? `${system.battery.percent.toFixed(1)}%`
+                  : system.battery.plugged_in === true
+                    ? 'AC'
+                    : '--'}
+              </span>
+            </div>
+            <div className={`font-mono text-xs tabular-nums ${mutedLabel}`}>
+              {formatBatteryDetails(system.battery)}
+            </div>
+            <div className={`mt-auto h-1.5 w-full overflow-hidden rounded-full ${trackBg}`}>
+              <div
+                className={`h-full rounded-full transition-all duration-300 ${batteryBarTone(system.battery, isLight)}`}
+                style={{
+                  width: `${
+                    system.battery.available && typeof system.battery.percent === 'number'
+                      ? Math.max(0, Math.min(100, system.battery.percent))
+                      : system.battery.plugged_in === true
+                        ? 100
+                        : 0
+                  }%`,
+                }}
               />
             </div>
           </article>

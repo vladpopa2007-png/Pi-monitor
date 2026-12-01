@@ -230,6 +230,29 @@ body {
   gap: 8px;
 }
 
+.battery-card {
+  grid-column: 1 / -1;
+}
+
+.battery-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.battery-status {
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-color);
+  background-color: var(--tps-box-bg);
+  transition: color 0.35s ease, border-color 0.35s ease;
+}
+
 .card-head {
   display: flex;
   align-items: baseline;
@@ -1091,6 +1114,15 @@ body {
 
   .stat-card {
     gap: 2px;
+  }
+
+  .battery-head-left {
+    gap: 5px;
+  }
+
+  .battery-status {
+    font-size: 0.5625rem;
+    padding: 0 4px;
   }
 
   .card-label {

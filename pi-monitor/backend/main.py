@@ -9,6 +9,7 @@ import ipaddress
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import time
 from collections import deque
@@ -25,6 +26,7 @@ from pydantic import BaseModel
 from mc_rcon import get_minecraft_stats, run_minecraft_ping_test
 
 THERMAL_ZONE_PATH = Path("/sys/class/thermal/thermal_zone0/temp")
+POWER_SUPPLY_PATH = Path("/sys/class/power_supply")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 SERVICE_NAME_RE = re.compile(r"^[a-zA-Z0-9_.@-]+$")
 DEFAULT_TRUSTED_CIDRS = (
@@ -42,6 +44,8 @@ _EVENT_SEQ = 0
 _STATE_FLAGS: dict[str, bool] = {
     "mc_offline_alerted": False,
     "low_tps_alerted": False,
+    "low_battery_alerted": False,
+    "undervoltage_alerted": False,
 }
 
 
@@ -157,6 +161,251 @@ def get_cpu_temperature() -> float | None:
     return None
 
 
+def _read_sysfs_text(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+
+
+def _read_sysfs_float(path: Path) -> float | None:
+    raw = _read_sysfs_text(path)
+    if raw is None:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
+def _get_vcgencmd_undervoltage() -> bool | None:
+    """Check Raspberry Pi firmware throttle flags via vcgencmd if present."""
+    if not shutil.which("vcgencmd"):
+        return None
+    try:
+        res = subprocess.run(
+            ["vcgencmd", "get_throttled"],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    match = re.search(r"throttled=0x([0-9a-fA-F]+)", res.stdout)
+    if not match:
+        return None
+    flags = int(match.group(1), 16)
+    return bool(flags & 0x1)
+
+
+def _derive_sysfs_health(supply_dir: Path) -> str:
+    explicit = _read_sysfs_text(supply_dir / "health")
+    if explicit and explicit.lower() != "unknown":
+        return explicit
+
+    for now_key, design_key in (("charge_full", "charge_full_design"), ("energy_full", "energy_full_design")):
+        full_val = _read_sysfs_float(supply_dir / now_key)
+        design_val = _read_sysfs_float(supply_dir / design_key)
+        if full_val is not None and design_val is not None and design_val > 0:
+            ratio = (full_val / design_val) * 100.0
+            if ratio >= 80.0:
+                return "Good"
+            if ratio >= 60.0:
+                return "Fair"
+            return "Degraded"
+    return "Good"
+
+
+def _read_upsc_battery(ups_name: str, undervoltage: bool | None) -> dict[str, Any] | None:
+    """Query Network UPS Tools (NUT) upsc output when UPS_NAME is configured."""
+    if not ups_name or not shutil.which("upsc"):
+        return None
+    try:
+        res = subprocess.run(
+            ["upsc", ups_name],
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+
+    kv: dict[str, str] = {}
+    for line in res.stdout.splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            kv[k.strip()] = v.strip()
+
+    if not kv:
+        return None
+
+    def _float_val(key: str) -> float | None:
+        try:
+            return float(kv[key]) if key in kv else None
+        except ValueError:
+            return None
+
+    percent = _float_val("battery.charge")
+    if percent is not None:
+        percent = round(max(0.0, min(100.0, percent)), 1)
+    voltage_v = _float_val("battery.voltage")
+    if voltage_v is not None:
+        voltage_v = round(voltage_v, 2)
+    runtime_s = _float_val("battery.runtime")
+    secs_left = int(runtime_s) if runtime_s is not None and runtime_s > 0 else None
+
+    raw_status = kv.get("ups.status", "").upper().split()
+    if "OB" in raw_status:
+        status = "Discharging"
+        plugged_in = False
+    elif "CHRG" in raw_status:
+        status = "Charging"
+        plugged_in = True
+    elif "OL" in raw_status:
+        status = "Full" if (percent is not None and percent >= 99.0) else "Charging"
+        plugged_in = True
+    else:
+        status = kv.get("ups.status") or "Unknown"
+        plugged_in = None
+
+    if "RB" in raw_status:
+        health = "Replace"
+    elif "LB" in raw_status:
+        health = "Low"
+    else:
+        health = "Good"
+
+    return {
+        "available": True,
+        "percent": percent,
+        "status": status,
+        "health": health,
+        "plugged_in": plugged_in,
+        "voltage_v": voltage_v,
+        "secs_left": secs_left,
+        "undervoltage": undervoltage,
+        "source": "upsc",
+    }
+
+
+def get_battery_health() -> dict[str, Any]:
+    """Collect battery and power status from sysfs UPS/battery, NUT (upsc), or psutil."""
+    undervoltage = _get_vcgencmd_undervoltage()
+    ac_online = False
+
+    if POWER_SUPPLY_PATH.is_dir():
+        try:
+            entries = sorted(POWER_SUPPLY_PATH.iterdir(), key=lambda p: p.name)
+        except OSError:
+            entries = []
+
+        for entry in entries:
+            if not entry.is_dir():
+                continue
+            supply_type = (_read_sysfs_text(entry / "type") or "").lower()
+            if supply_type in {"mains", "usb"}:
+                if _read_sysfs_text(entry / "online") == "1":
+                    ac_online = True
+                continue
+
+            if supply_type not in {"battery", "ups"}:
+                continue
+            if _read_sysfs_text(entry / "present") == "0":
+                continue
+
+            capacity = _read_sysfs_float(entry / "capacity")
+            if capacity is None:
+                for now_k, full_k in (("energy_now", "energy_full"), ("charge_now", "charge_full")):
+                    now_v = _read_sysfs_float(entry / now_k)
+                    full_v = _read_sysfs_float(entry / full_k)
+                    if now_v is not None and full_v is not None and full_v > 0:
+                        capacity = (now_v / full_v) * 100.0
+                        break
+
+            percent = round(max(0.0, min(100.0, capacity)), 1) if capacity is not None else None
+            status_raw = _read_sysfs_text(entry / "status") or "Unknown"
+            status_norm = status_raw.lower()
+            if status_norm == "discharging":
+                plugged_in: bool | None = False
+            elif status_norm in {"charging", "full", "not charging"}:
+                plugged_in = True
+            else:
+                plugged_in = True if ac_online else None
+
+            voltage_uv = _read_sysfs_float(entry / "voltage_now")
+            voltage_v = round(voltage_uv / 1_000_000.0, 2) if voltage_uv is not None else None
+
+            tte_s = _read_sysfs_float(entry / "time_to_empty_now")
+            secs_left = int(tte_s) if tte_s is not None and tte_s > 0 else None
+
+            return {
+                "available": True,
+                "percent": percent,
+                "status": status_raw,
+                "health": _derive_sysfs_health(entry),
+                "plugged_in": plugged_in,
+                "voltage_v": voltage_v,
+                "secs_left": secs_left,
+                "undervoltage": undervoltage,
+                "source": "sysfs",
+            }
+
+    ups_name = os.environ.get("UPS_NAME", "").strip()
+    if ups_name:
+        upsc_data = _read_upsc_battery(ups_name, undervoltage)
+        if upsc_data is not None:
+            return upsc_data
+
+    try:
+        sensors_battery_fn = getattr(psutil, "sensors_battery", None)
+        bat = sensors_battery_fn() if callable(sensors_battery_fn) else None
+        if bat is not None and getattr(bat, "percent", None) is not None:
+            percent = round(max(0.0, min(100.0, float(bat.percent))), 1)
+            plugged_raw = getattr(bat, "power_plugged", None)
+            plugged_in = bool(plugged_raw) if plugged_raw is not None else None
+            secs_raw = getattr(bat, "secsleft", None)
+            secs_left = int(secs_raw) if isinstance(secs_raw, (int, float)) and secs_raw > 0 else None
+
+            if plugged_in is True:
+                status = "Full" if percent >= 99.0 else "Charging"
+            elif plugged_in is False:
+                status = "Discharging"
+            else:
+                status = "Unknown"
+
+            return {
+                "available": True,
+                "percent": percent,
+                "status": status,
+                "health": "Low" if (percent < 20.0 and plugged_in is False) else "Good",
+                "plugged_in": plugged_in,
+                "voltage_v": None,
+                "secs_left": secs_left,
+                "undervoltage": undervoltage,
+                "source": "psutil",
+            }
+    except (AttributeError, OSError, ValueError):
+        pass
+
+    return {
+        "available": False,
+        "percent": None,
+        "status": "AC Power" if ac_online else "No UPS detected",
+        "health": "AC Only" if ac_online else "Unavailable",
+        "plugged_in": True if ac_online else None,
+        "voltage_v": None,
+        "secs_left": None,
+        "undervoltage": undervoltage,
+        "source": "none",
+    }
+
+
 def _build_privileged_cmd(args: list[str]) -> list[str]:
     """Prefix command with non-interactive sudo when not running as root."""
     if hasattr(os, "geteuid") and os.geteuid() == 0:
@@ -197,6 +446,7 @@ async def collect_stats_snapshot(sample_seconds: float = 1.0) -> dict[str, Any]:
     disk = psutil.disk_usage("/")
     uptime_seconds = int(max(0.0, time.time() - psutil.boot_time()))
     cpu_temp_c = get_cpu_temperature()
+    battery = get_battery_health()
 
     try:
         minecraft = get_minecraft_stats()
@@ -220,6 +470,26 @@ async def collect_stats_snapshot(sample_seconds: float = 1.0) -> dict[str, Any]:
             _record_event(f"Low Minecraft TPS detected ({mc_tps:.1f})", severity="critical", event_type="minecraft", timestamp=now_ts)
     else:
         _STATE_FLAGS["low_tps_alerted"] = False
+
+    bat_pct = battery.get("percent")
+    bat_low = bool(
+        battery.get("available")
+        and isinstance(bat_pct, (int, float))
+        and bat_pct < 20.0
+        and battery.get("plugged_in") is False
+    )
+    if bat_low and not _STATE_FLAGS["low_battery_alerted"]:
+        _STATE_FLAGS["low_battery_alerted"] = True
+        _record_event(f"Low UPS battery alert ({bat_pct:.0f}%)", severity="critical", event_type="power", timestamp=now_ts)
+    elif not bat_low:
+        _STATE_FLAGS["low_battery_alerted"] = False
+
+    undervoltage_now = battery.get("undervoltage") is True
+    if undervoltage_now and not _STATE_FLAGS["undervoltage_alerted"]:
+        _STATE_FLAGS["undervoltage_alerted"] = True
+        _record_event("Raspberry Pi undervoltage detected", severity="critical", event_type="power", timestamp=now_ts)
+    elif not undervoltage_now:
+        _STATE_FLAGS["undervoltage_alerted"] = False
 
     METRICS_HISTORY.append(
         {
@@ -245,6 +515,7 @@ async def collect_stats_snapshot(sample_seconds: float = 1.0) -> dict[str, Any]:
                 "percent": round(disk.percent, 1),
             },
             "cpu_temp_c": cpu_temp_c,
+            "battery": battery,
             "network": {
                 "upload_mb_s": upload_mb_s,
                 "download_mb_s": download_mb_s,

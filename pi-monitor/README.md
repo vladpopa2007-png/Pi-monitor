@@ -1,47 +1,69 @@
 # Pi Monitor (Raspberry Pi Package)
 
-Lightweight Raspberry Pi system and Minecraft server remote monitoring dashboard built with **FastAPI**, **`psutil`**, **`mcrcon`**, and **vanilla HTML/CSS/JS**. Designed for Raspberry Pi OS and tuned for both desktop browsers and **480×320** Pi displays.
+This folder (`pi-monitor/`) contains the **production Raspberry Pi application**: a lightweight Python backend (`FastAPI` + `psutil` + `mcrcon`) and a zero-dependency web dashboard (`HTML` + `CSS` + `JS`) tuned for both desktop browsers and **480×320** Pi screens.
+
+---
 
 ## Features
 
-- **System Telemetry (`GET /stats`)**: CPU %, RAM used/total & %, root disk (`/`) used/total & %, CPU temperature (`/sys/class/thermal/thermal_zone0/temp`), 1-second diffed network upload/download (`MB/s`), and uptime.
-- **Minecraft Server Telemetry (`mcrcon`)**: Online/offline indicator, world name & server version (`server.properties` / `version_history.json`), online player count + name pills (`list`), and TPS (`forge tps`, `mspt`, or `tps` with graceful fallback).
-- **Historical Metrics (`GET /history`)**: Rolling 120-point chart plotting **CPU %**, **CPU Temp (°C)**, and **TPS (0–20)** with **All / CPU / Temp / TPS** filters and peak/min summaries.
-- **Session-Authenticated Remote Actions (`POST /auth/login`, `POST /action`)**: `ACTION_SECRET` remains exclusively on the backend in `/etc/pi-monitor.env`. Unlocking in the dashboard exchanges the passcode for a short-lived Bearer token stored only in browser memory and restricted to `TRUSTED_CIDRS`.
-- **Theme Toggle & Alert Thresholds**: Dark mode and High-Contrast Light mode plus customizable CPU/Temp thresholds persisted in `localStorage`.
+- **System Stats (`GET /stats`)**: CPU %, RAM used/total, Root Disk (`/`) used/total, CPU temperature (`/sys/class/thermal/thermal_zone0/temp`), **Battery Health & Power** (`/sys/class/power_supply/*`, optional NUT `UPS_NAME`, `psutil.sensors_battery()`, and Raspberry Pi `vcgencmd` undervoltage detection), 1-second diffed Network Upload/Download (`MB/s`), and Uptime.
+- **Minecraft Server (`mcrcon`)**: Online/offline indicator, world name & server version, online player count + name pills (`list`), TPS (`forge tps`, `mspt`, or `tps`), and an on-demand **Loopback Ping Test** (`GET /minecraft/ping`).
+- **Metrics History (`GET /history`)**: Rolling 120-point chart (~10 minutes) plotting **CPU %**, **CPU Temp (°C)**, and **TPS** with **All / CPU / Temp / TPS** filter buttons.
+- **Critical Events & CSV Export (`GET /events`)**: Scrollable feed of restarts, low TPS, overheating, high CPU, low battery, undervoltage, and connection drops with an **Export CSV** download button.
+- **Session-Protected Actions (`POST /auth/login`, `POST /action`)**: `ACTION_SECRET` lives only on your Pi in `/etc/pi-monitor.env` (never in `frontend/app.js`). Clicking **Unlock** exchanges the passcode for a temporary in-memory Bearer token restricted to local LAN IPs (`TRUSTED_CIDRS`).
+- **Theme & Custom Thresholds**: Dark mode + High-Contrast Light mode and custom CPU/Temp thresholds saved in `localStorage`.
 
-## 1. Install Dependencies
+---
+
+## Step-by-Step Installation on Raspberry Pi
+
+### 1. Install Python tools and dependencies
+
+Copy this `pi-monitor/` folder onto your Raspberry Pi at `~/pi-monitor`, then run:
 
 ```bash
+# Install venv support in case your Raspberry Pi OS image doesn't include it yet
+sudo apt update && sudo apt install -y python3-venv python3-pip
+
 cd ~/pi-monitor
 python3 -m venv venv
 source venv/bin/activate
-pip install --upgrade pip
-pip install -r backend/requirements.txt
+python -m pip install --upgrade pip
+python -m pip install -r backend/requirements.txt
 ```
 
-## 2. Enable RCON in `server.properties`
+### 2. Enable RCON in Minecraft `server.properties`
+
+Open your Minecraft server's `server.properties` (replace `/opt/minecraft` with your actual Minecraft folder):
+
+```bash
+nano /opt/minecraft/server.properties
+```
+
+Add or update these lines:
 
 ```properties
 enable-rcon=true
 rcon.port=25575
-rcon.password=your_strong_rcon_password
+rcon.password=PUT_YOUR_RCON_PASSWORD_HERE
 ```
+
+Save and exit `nano`: **`Ctrl + O`**, **`Enter`**, then **`Ctrl + X`**. Restart Minecraft so RCON starts:
 
 ```bash
 sudo systemctl restart minecraft
 ```
 
-## 3. Create `/etc/pi-monitor.env`
+### 3. Create `/etc/pi-monitor.env`
 
-Keep `ACTION_SECRET` exclusively on the Raspberry Pi—never place secrets in `frontend/app.js`:
+Change `RCON_PASSWORD`, `ACTION_SECRET`, `MC_SERVER_DIR`, and `MC_SERVICE_NAME` to match your setup before running:
 
 ```bash
 sudo tee /etc/pi-monitor.env > /dev/null <<'EOF'
 RCON_HOST=localhost
 RCON_PORT=25575
-RCON_PASSWORD=your_strong_rcon_password
-ACTION_SECRET=replace-with-strong-admin-passcode
+RCON_PASSWORD=PUT_YOUR_RCON_PASSWORD_HERE
+ACTION_SECRET=PUT_YOUR_DASHBOARD_ADMIN_PASSCODE_HERE
 MC_SERVER_DIR=/opt/minecraft
 MC_SERVICE_NAME=minecraft
 TRUSTED_CIDRS=127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7,fe80::/10
@@ -51,14 +73,22 @@ EOF
 sudo chmod 600 /etc/pi-monitor.env
 ```
 
-Grant passwordless `sudo` strictly for restarting Minecraft and rebooting:
+*(Optional)* If you monitor a USB/network UPS with Network UPS Tools (`upsc`), also add a line like `UPS_NAME=myups@localhost` to `/etc/pi-monitor.env`.
+
+### 4. Grant passwordless `sudo` for Restart & Reboot
+
+This lets the **Restart server** and **Reboot Pi** buttons work without a terminal password prompt (replace `minecraft` if your `MC_SERVICE_NAME` is different):
 
 ```bash
-echo "$USER ALL=(ALL) NOPASSWD: /bin/systemctl restart minecraft, /bin/systemctl reboot" | sudo tee /etc/sudoers.d/pi-monitor > /dev/null
+SYSTEMCTL_BIN=$(command -v systemctl)
+echo "$USER ALL=(ALL) NOPASSWD: $SYSTEMCTL_BIN restart minecraft, $SYSTEMCTL_BIN reboot" | sudo tee /etc/sudoers.d/pi-monitor > /dev/null
 sudo chmod 440 /etc/sudoers.d/pi-monitor
+sudo visudo -cf /etc/sudoers.d/pi-monitor
 ```
 
-## 4. Enable and Start the `systemd` Service
+The last command should print `parsed OK`.
+
+### 5. Enable and start the `systemd` service
 
 ```bash
 cd ~/pi-monitor
@@ -69,9 +99,33 @@ sudo systemctl start pi-monitor
 sudo systemctl status pi-monitor
 ```
 
-## 5. Run Automated Backend Tests
+Verify it says **`active (running)`**, then press **`q`** to exit the status view.
+
+### 6. Open the dashboard in your browser
+
+Find your Pi's IP address:
+
+```bash
+hostname -I
+```
+
+*(Only if you turned on the `ufw` firewall, run `sudo ufw allow 8000/tcp`. Skip if `ufw` is not installed.)*
+
+Open **`http://<your-pi-ip>:8000`** from any browser on your local network.
+
+---
+
+## Run Automated Backend Tests
+
+Run from inside `~/pi-monitor` (or from the repository root using `pi-monitor/backend` and `pi-monitor/tests`):
 
 ```bash
 python3 -m py_compile backend/main.py backend/mc_rcon.py
 python3 -m unittest discover -s tests -v
+```
+
+If `pi-monitor` fails to start later, inspect the last 40 log lines with:
+
+```bash
+sudo journalctl -u pi-monitor -n 40 --no-pager
 ```

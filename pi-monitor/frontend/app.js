@@ -30,6 +30,10 @@ const elements = {
   tempValue: document.getElementById("temp-value"),
   tempStatus: document.getElementById("temp-status"),
   tempBar: document.getElementById("temp-bar"),
+  batteryValue: document.getElementById("battery-value"),
+  batteryStatus: document.getElementById("battery-status"),
+  batteryDetail: document.getElementById("battery-detail"),
+  batteryBar: document.getElementById("battery-bar"),
   netUp: document.getElementById("net-up"),
   netDown: document.getElementById("net-down"),
   mcStatusDot: document.getElementById("mc-status-dot"),
@@ -134,6 +138,41 @@ function getTempLabel(tempC, warn = thresholds.tempWarn, crit = thresholds.tempC
     return "Warm";
   }
   return "Hot";
+}
+
+function getBatteryTone(battery) {
+  if (!battery || typeof battery !== "object") {
+    return "tone-muted";
+  }
+  if (battery.undervoltage === true) {
+    return "tone-crit";
+  }
+  if (!battery.available) {
+    return battery.plugged_in === true ? "tone-good" : "tone-muted";
+  }
+  const pct = battery.percent;
+  if (typeof pct !== "number" || Number.isNaN(pct)) {
+    return "tone-muted";
+  }
+  if (pct >= 50) {
+    return "tone-good";
+  }
+  if (pct >= 20) {
+    return "tone-warn";
+  }
+  return "tone-crit";
+}
+
+function formatBatteryRuntime(seconds) {
+  if (typeof seconds !== "number" || Number.isNaN(seconds) || seconds <= 0) {
+    return "";
+  }
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (hours > 0) {
+    return `~${hours}h ${mins}m left`;
+  }
+  return `~${Math.max(1, mins)}m left`;
 }
 
 function getTpsTone(tps) {
@@ -259,11 +298,67 @@ function renderSystemStats(system) {
   elements.tempBar.style.width =
     typeof temp === "number" ? `${clampPercent((temp / 95) * 100)}%` : "0%";
 
+  renderBatteryStats(system.battery);
+
   const net = system.network || {};
   elements.netUp.textContent =
     typeof net.upload_mb_s === "number" ? `${net.upload_mb_s.toFixed(2)} MB/s` : "-- MB/s";
   elements.netDown.textContent =
     typeof net.download_mb_s === "number" ? `${net.download_mb_s.toFixed(2)} MB/s` : "-- MB/s";
+}
+
+function renderBatteryStats(battery) {
+  if (!elements.batteryValue || !elements.batteryStatus || !elements.batteryDetail || !elements.batteryBar) {
+    return;
+  }
+
+  if (!battery || typeof battery !== "object") {
+    elements.batteryValue.textContent = "--%";
+    elements.batteryStatus.textContent = "Unavailable";
+    elements.batteryDetail.textContent = "Power telemetry unavailable";
+    setTone(elements.batteryValue, "tone-muted");
+    setTone(elements.batteryStatus, "tone-muted");
+    setTone(elements.batteryBar, "tone-muted");
+    elements.batteryBar.style.width = "0%";
+    return;
+  }
+
+  const tone = getBatteryTone(battery);
+  const statusText = battery.undervoltage === true ? "Undervoltage" : battery.status || "Unknown";
+  elements.batteryStatus.textContent = statusText;
+  setTone(elements.batteryStatus, tone);
+  setTone(elements.batteryValue, tone);
+  setTone(elements.batteryBar, tone);
+
+  if (battery.available && typeof battery.percent === "number") {
+    elements.batteryValue.textContent = `${battery.percent.toFixed(1)}%`;
+    elements.batteryBar.style.width = `${clampPercent(battery.percent)}%`;
+
+    const parts = [`Health: ${battery.health || "Good"}`];
+    if (typeof battery.voltage_v === "number") {
+      parts.push(`${battery.voltage_v.toFixed(2)} V`);
+    }
+    const runtime = formatBatteryRuntime(battery.secs_left);
+    if (runtime) {
+      parts.push(runtime);
+    } else if (battery.plugged_in === true) {
+      parts.push("AC connected");
+    }
+    if (battery.undervoltage === true) {
+      parts.push("Undervoltage detected");
+    }
+    elements.batteryDetail.textContent = parts.join(" · ");
+  } else {
+    elements.batteryValue.textContent = battery.plugged_in === true ? "AC" : "--";
+    elements.batteryBar.style.width = battery.plugged_in === true ? "100%" : "0%";
+    if (battery.undervoltage === true) {
+      elements.batteryDetail.textContent = "Undervoltage detected via Raspberry Pi PMIC";
+    } else if (battery.plugged_in === true) {
+      elements.batteryDetail.textContent = "Running on AC power (no UPS battery attached)";
+    } else {
+      elements.batteryDetail.textContent = "No UPS or sysfs battery detected";
+    }
+  }
 }
 
 function renderMinecraftStats(mc) {

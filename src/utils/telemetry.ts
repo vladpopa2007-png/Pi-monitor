@@ -125,6 +125,95 @@ export function pingTone(pingMs: number, isLight: boolean): string {
   return isLight ? 'text-[#b91c1c]' : 'text-[#ef4444]';
 }
 
+export interface BatteryHealth {
+  available: boolean;
+  percent: number | null;
+  status: string;
+  health: string;
+  plugged_in: boolean | null;
+  voltage_v: number | null;
+  secs_left: number | null;
+  undervoltage: boolean | null;
+  source: 'sysfs' | 'psutil' | 'upsc' | 'none';
+}
+
+export function batteryTone(battery: BatteryHealth | null | undefined, isLight: boolean): string {
+  if (!battery) return isLight ? 'text-[#52525b]' : 'text-zinc-500';
+  if (battery.undervoltage === true) return isLight ? 'text-[#b91c1c]' : 'text-[#ef4444]';
+  if (!battery.available) {
+    return battery.plugged_in === true
+      ? isLight
+        ? 'text-[#15803d]'
+        : 'text-[#22c55e]'
+      : isLight
+        ? 'text-[#52525b]'
+        : 'text-zinc-500';
+  }
+  const pct = battery.percent;
+  if (typeof pct !== 'number' || Number.isNaN(pct)) {
+    return isLight ? 'text-[#52525b]' : 'text-zinc-500';
+  }
+  if (pct >= 50) return isLight ? 'text-[#15803d]' : 'text-[#22c55e]';
+  if (pct >= 20) return isLight ? 'text-[#b45309]' : 'text-[#f59e0b]';
+  return isLight ? 'text-[#b91c1c]' : 'text-[#ef4444]';
+}
+
+export function batteryBarTone(battery: BatteryHealth | null | undefined, isLight: boolean): string {
+  if (!battery) return isLight ? 'bg-[#52525b]' : 'bg-zinc-600';
+  if (battery.undervoltage === true) return isLight ? 'bg-[#b91c1c]' : 'bg-[#ef4444]';
+  if (!battery.available) {
+    return battery.plugged_in === true
+      ? isLight
+        ? 'bg-[#15803d]'
+        : 'bg-[#22c55e]'
+      : isLight
+        ? 'bg-[#52525b]'
+        : 'bg-zinc-600';
+  }
+  const pct = battery.percent;
+  if (typeof pct !== 'number' || Number.isNaN(pct)) {
+    return isLight ? 'bg-[#52525b]' : 'bg-zinc-600';
+  }
+  if (pct >= 50) return isLight ? 'bg-[#15803d]' : 'bg-[#22c55e]';
+  if (pct >= 20) return isLight ? 'bg-[#b45309]' : 'bg-[#f59e0b]';
+  return isLight ? 'bg-[#b91c1c]' : 'bg-[#ef4444]';
+}
+
+export function formatBatteryRuntime(seconds: number | null | undefined): string {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return '';
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (hours > 0) return `~${hours}h ${mins}m left`;
+  return `~${Math.max(1, mins)}m left`;
+}
+
+export function formatBatteryDetails(battery: BatteryHealth | null | undefined): string {
+  if (!battery) return 'Power telemetry unavailable';
+  if (battery.available && typeof battery.percent === 'number') {
+    const parts = [`Health: ${battery.health || 'Good'}`];
+    if (typeof battery.voltage_v === 'number') {
+      parts.push(`${battery.voltage_v.toFixed(2)} V`);
+    }
+    const runtime = formatBatteryRuntime(battery.secs_left);
+    if (runtime) {
+      parts.push(runtime);
+    } else if (battery.plugged_in === true) {
+      parts.push('AC connected');
+    }
+    if (battery.undervoltage === true) {
+      parts.push('Undervoltage detected');
+    }
+    return parts.join(' · ');
+  }
+  if (battery.undervoltage === true) {
+    return 'Undervoltage detected via Raspberry Pi PMIC';
+  }
+  if (battery.plugged_in === true) {
+    return 'Running on AC power (no UPS battery attached)';
+  }
+  return 'No UPS or sysfs battery detected';
+}
+
 export function buildSvgPath(
   points: HistoryPoint[],
   accessor: (point: HistoryPoint) => number | null | undefined,
@@ -214,6 +303,8 @@ export interface AlertTransitionState {
   cpuCrit: boolean;
   tempCrit: boolean;
   lowTps: boolean;
+  lowBattery?: boolean;
+  undervoltage?: boolean;
 }
 
 export const MAX_CRITICAL_EVENTS = 50;
@@ -258,7 +349,7 @@ export function generateInitialEvents(nowSeconds = Math.floor(Date.now() / 1000)
 
 export function evaluateAlertTransitions(
   prev: AlertTransitionState,
-  metrics: { cpuPercent: number; cpuTempC: number; tps: number },
+  metrics: { cpuPercent: number; cpuTempC: number; tps: number; battery?: BatteryHealth | null },
   thresholds: AlertThresholds,
   nowSeconds = Math.floor(Date.now() / 1000),
 ): { nextState: AlertTransitionState; triggered: CriticalEvent[] } {
@@ -266,6 +357,15 @@ export function evaluateAlertTransitions(
   const nextCpuCrit = metrics.cpuPercent > thresholds.cpuCrit;
   const nextTempCrit = metrics.cpuTempC > thresholds.tempCrit;
   const nextLowTps = metrics.tps < 15;
+  const bat = metrics.battery;
+  const nextLowBattery = Boolean(
+    bat &&
+      bat.available &&
+      typeof bat.percent === 'number' &&
+      bat.percent < 20 &&
+      bat.plugged_in === false,
+  );
+  const nextUndervoltage = Boolean(bat && bat.undervoltage === true);
 
   if (nextCpuCrit && !prev.cpuCrit) {
     triggered.push({
@@ -291,12 +391,30 @@ export function evaluateAlertTransitions(
       message: `Low Minecraft TPS detected (${metrics.tps.toFixed(1)})`,
     });
   }
+  if (nextLowBattery && !prev.lowBattery && bat && typeof bat.percent === 'number') {
+    triggered.push({
+      id: `bat-${nowSeconds}`,
+      timestamp: nowSeconds,
+      severity: 'critical',
+      message: `Low UPS battery alert (${bat.percent.toFixed(0)}%)`,
+    });
+  }
+  if (nextUndervoltage && !prev.undervoltage) {
+    triggered.push({
+      id: `uv-${nowSeconds}`,
+      timestamp: nowSeconds,
+      severity: 'critical',
+      message: 'Raspberry Pi undervoltage detected',
+    });
+  }
 
   return {
     nextState: {
       cpuCrit: nextCpuCrit,
       tempCrit: nextTempCrit,
       lowTps: nextLowTps,
+      lowBattery: nextLowBattery,
+      undervoltage: nextUndervoltage,
     },
     triggered,
   };
