@@ -1,0 +1,16 @@
+[Unit]
+Description=Pi Monitor - Raspberry Pi & Minecraft Server Monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/pi-monitor/backend
+EnvironmentFile=/etc/pi-monitor.env
+ExecStart=/home/pi/pi-monitor/venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

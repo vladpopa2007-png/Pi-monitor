@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pi Monitor</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div id="connection-banner" class="connection-banner" role="alert" hidden>
+    Connection lost — unable to reach Pi backend. Retrying automatically...
+  </div>
+
+  <div class="dashboard">
+    <header class="header-bar">
+      <div class="header-title-group">
+        <h1 class="app-title">Pi Monitor</h1>
+      </div>
+      <div class="header-meta">
+        <span class="meta-item">
+          <span class="meta-label">Time</span>
+          <time id="live-clock" class="meta-value">--:--:--</time>
+        </span>
+        <span class="meta-divider" aria-hidden="true"></span>
+        <span class="meta-item">
+          <span class="meta-label">Uptime</span>
+          <span id="uptime-value" class="meta-value">--</span>
+        </span>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <section class="stats-grid" aria-label="System statistics">
+        <article class="card stat-card">
+          <div class="card-head">
+            <span class="card-label">CPU</span>
+            <span id="cpu-value" class="card-value tone-muted">--%</span>
+          </div>
+          <div class="progress-track" aria-hidden="true">
+            <div id="cpu-bar" class="progress-fill tone-muted"></div>
+          </div>
+        </article>
+
+        <article class="card stat-card">
+          <div class="card-head">
+            <span class="card-label">RAM</span>
+            <span id="ram-percent" class="card-value tone-muted">--%</span>
+          </div>
+          <div id="ram-detail" class="card-sub">-- / -- GB</div>
+          <div class="progress-track" aria-hidden="true">
+            <div id="ram-bar" class="progress-fill tone-muted"></div>
+          </div>
+        </article>
+
+        <article class="card stat-card">
+          <div class="card-head">
+            <span class="card-label">Disk</span>
+            <span id="disk-percent" class="card-value tone-muted">--%</span>
+          </div>
+          <div id="disk-detail" class="card-sub">-- / -- GB</div>
+          <div class="progress-track" aria-hidden="true">
+            <div id="disk-bar" class="progress-fill tone-muted"></div>
+          </div>
+        </article>
+
+        <article class="card stat-card">
+          <div class="card-head">
+            <span class="card-label">CPU Temp</span>
+            <span id="temp-value" class="card-value tone-muted">--°C</span>
+          </div>
+          <div id="temp-status" class="card-sub">Waiting for sensor</div>
+          <div class="progress-track" aria-hidden="true">
+            <div id="temp-bar" class="progress-fill tone-muted"></div>
+          </div>
+        </article>
+      </section>
+
+      <section class="network-row" aria-label="Network speed">
+        <div class="card net-card">
+          <span class="net-label">Upload</span>
+          <span id="net-up" class="net-value">-- MB/s</span>
+        </div>
+        <div class="card net-card">
+          <span class="net-label">Download</span>
+          <span id="net-down" class="net-value">-- MB/s</span>
+        </div>
+      </section>
+
+      <section class="card mc-card" aria-label="Minecraft server">
+        <div class="mc-header">
+          <div class="mc-identity">
+            <span id="mc-status-dot" class="status-dot status-offline" aria-hidden="true"></span>
+            <div class="mc-title-wrap">
+              <h2 id="mc-name" class="mc-name">Minecraft Server</h2>
+              <span id="mc-version" class="mc-version">Version unknown</span>
+            </div>
+          </div>
+          <div class="mc-metrics">
+            <span id="mc-status-text" class="mc-status-label tone-crit">Offline</span>
+            <div class="mc-tps-box">
+              <span class="tps-label">TPS</span>
+              <span id="mc-tps" class="tps-value tone-muted">--</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="mc-players-section">
+          <div class="mc-players-head">
+            <span class="players-title">Players</span>
+            <span id="mc-player-count" class="players-count">0 online</span>
+          </div>
+          <div id="mc-players" class="player-pills">
+            <span class="empty-players">Server offline</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="actions-row" aria-label="Server actions">
+        <button type="button" id="btn-restart" class="action-btn btn-restart">
+          Restart server
+        </button>
+        <button type="button" id="btn-reboot" class="action-btn btn-reboot">
+          Reboot Pi
+        </button>
+      </section>
+    </main>
+
+    <footer class="status-bar">
+      <span id="last-updated" class="last-updated">Last updated: --:--:--</span>
+      <span id="status-error" class="status-error" hidden></span>
+    </footer>
+  </div>
+
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <div class="dialog-box">
+      <h3 id="confirm-title" class="dialog-title">Confirm Action</h3>
+      <p id="confirm-message" class="dialog-message"></p>
+      <div class="dialog-actions">
+        <button type="button" id="confirm-cancel" class="dialog-btn dialog-btn-cancel">Cancel</button>
+        <button type="button" id="confirm-accept" class="dialog-btn dialog-btn-confirm">Confirm</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>
