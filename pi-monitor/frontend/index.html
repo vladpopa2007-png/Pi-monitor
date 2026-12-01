@@ -29,8 +29,16 @@
         </span>
         <button
           type="button"
+          id="admin-auth-btn"
+          class="header-btn"
+          aria-label="Unlock admin controls"
+        >
+          Unlock
+        </button>
+        <button
+          type="button"
           id="theme-toggle"
-          class="theme-toggle"
+          class="header-btn"
           aria-label="Switch to high-contrast light mode"
           aria-pressed="false"
         >
@@ -125,6 +133,36 @@
         </div>
       </section>
 
+      <section class="card history-card" aria-label="Historical metrics">
+        <div class="history-head">
+          <div class="history-title-group">
+            <h2 class="history-title">Metrics History</h2>
+            <span id="history-summary" class="history-summary">Collecting samples...</span>
+          </div>
+          <div class="history-filters" role="group" aria-label="Filter history series">
+            <button type="button" class="filter-btn is-active" data-series="all">All</button>
+            <button type="button" class="filter-btn" data-series="cpu">CPU</button>
+            <button type="button" class="filter-btn" data-series="temp">Temp</button>
+            <button type="button" class="filter-btn" data-series="tps">TPS</button>
+          </div>
+        </div>
+        <div class="history-chart-wrap">
+          <svg
+            id="history-chart"
+            class="history-chart"
+            viewBox="0 0 600 110"
+            preserveAspectRatio="none"
+            role="img"
+            aria-label="Historical CPU, temperature, and TPS chart"
+          ></svg>
+        </div>
+        <div class="history-legend">
+          <span class="legend-item"><span class="legend-swatch swatch-cpu"></span>CPU (%)</span>
+          <span class="legend-item"><span class="legend-swatch swatch-temp"></span>Temp (°C)</span>
+          <span class="legend-item"><span class="legend-swatch swatch-tps"></span>TPS (0–20)</span>
+        </div>
+      </section>
+
       <section class="actions-row" aria-label="Server actions">
         <button type="button" id="btn-restart" class="action-btn btn-restart">
           Restart server
@@ -133,6 +171,41 @@
           Reboot Pi
         </button>
       </section>
+
+      <section class="card config-card" aria-label="Alert thresholds configuration">
+        <div class="config-head">
+          <h2 class="config-title">Alert Thresholds</h2>
+          <span id="config-feedback" class="config-feedback" role="status" hidden></span>
+        </div>
+        <form id="threshold-form" class="config-form" novalidate>
+          <div class="config-grid">
+            <div class="config-field">
+              <label for="input-cpu-warn" class="config-label">CPU Warn (%)</label>
+              <input id="input-cpu-warn" class="config-input" type="number" min="1" max="99" step="1" required>
+            </div>
+            <div class="config-field">
+              <label for="input-cpu-crit" class="config-label">CPU Crit (%)</label>
+              <input id="input-cpu-crit" class="config-input" type="number" min="2" max="100" step="1" required>
+            </div>
+            <div class="config-field">
+              <label for="input-temp-warn" class="config-label">Temp Warn (°C)</label>
+              <input id="input-temp-warn" class="config-input" type="number" min="1" max="124" step="1" required>
+            </div>
+            <div class="config-field">
+              <label for="input-temp-crit" class="config-label">Temp Crit (°C)</label>
+              <input id="input-temp-crit" class="config-input" type="number" min="2" max="125" step="1" required>
+            </div>
+          </div>
+          <div class="config-actions">
+            <button type="submit" id="btn-save-thresholds" class="config-btn config-btn-save">
+              Save thresholds
+            </button>
+            <button type="button" id="btn-reset-thresholds" class="config-btn config-btn-reset">
+              Reset defaults
+            </button>
+          </div>
+        </form>
+      </section>
     </main>
 
     <footer class="status-bar">
@@ -140,6 +213,30 @@
       <span id="status-error" class="status-error" hidden></span>
     </footer>
   </div>
+
+  <dialog id="auth-dialog" class="confirm-dialog" aria-labelledby="auth-title" aria-describedby="auth-message">
+    <form id="auth-form" class="dialog-box" novalidate>
+      <h3 id="auth-title" class="dialog-title">Admin Authentication</h3>
+      <p id="auth-message" class="dialog-message">
+        Enter the server administrator passcode to unlock remote restart and reboot controls.
+      </p>
+      <div class="config-field">
+        <label for="admin-passcode" class="config-label">Admin Passcode</label>
+        <input
+          id="admin-passcode"
+          class="config-input"
+          type="password"
+          autocomplete="current-password"
+          required
+        >
+      </div>
+      <p id="auth-error" class="auth-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="auth-cancel" class="dialog-btn dialog-btn-cancel">Cancel</button>
+        <button type="submit" id="auth-submit" class="dialog-btn dialog-btn-primary">Unlock</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
     <div class="dialog-box">

@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import hmac
+import ipaddress
 import os
 import re
+import secrets
 import subprocess
 import time
+from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
 import psutil
-from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -22,20 +27,92 @@ from mc_rcon import get_minecraft_stats
 THERMAL_ZONE_PATH = Path("/sys/class/thermal/thermal_zone0/temp")
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 SERVICE_NAME_RE = re.compile(r"^[a-zA-Z0-9_.@-]+$")
-
-app = FastAPI(title="Pi Monitor", version="1.0.0")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
-    allow_methods=["*"],
-    allow_headers=["*"],
+DEFAULT_TRUSTED_CIDRS = (
+    "127.0.0.1/32,::1/128,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fc00::/7,fe80::/10"
 )
+HISTORY_MAX_POINTS = 120
+MAX_SESSIONS = 32
+
+METRICS_HISTORY: deque[dict[str, Any]] = deque(maxlen=HISTORY_MAX_POINTS)
+ACTIVE_SESSIONS: dict[str, float] = {}
+LATEST_STATS: dict[str, Any] | None = None
 
 
-class ActionRequest(BaseModel):
-    action: Literal["restart_server", "reboot"]
+def _get_session_ttl() -> int:
+    try:
+        return max(60, int(os.environ.get("SESSION_TTL_SECONDS", "3600")))
+    except ValueError:
+        return 3600
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _prune_expired_sessions(now: float | None = None) -> None:
+    current = time.monotonic() if now is None else now
+    expired = [k for k, exp in ACTIVE_SESSIONS.items() if exp <= current]
+    for key in expired:
+        ACTIVE_SESSIONS.pop(key, None)
+
+
+def _extract_bearer_token(authorization: str | None) -> str | None:
+    if not authorization:
+        return None
+    parts = authorization.strip().split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    token = parts[1].strip()
+    return token or None
+
+
+def _is_trusted_ip(client_host: str | None) -> bool:
+    raw_cidrs = os.environ.get("TRUSTED_CIDRS", DEFAULT_TRUSTED_CIDRS).strip()
+    if raw_cidrs == "*":
+        return True
+    if not client_host:
+        return False
+
+    try:
+        addr = ipaddress.ip_address(client_host)
+    except ValueError:
+        return False
+
+    for entry in raw_cidrs.split(","):
+        cidr = entry.strip()
+        if not cidr:
+            continue
+        try:
+            network = ipaddress.ip_network(cidr, strict=False)
+        except ValueError:
+            continue
+        if addr in network:
+            return True
+    return False
+
+
+def _require_trusted_client(request: Request) -> None:
+    client_host = request.client.host if request.client else None
+    if not _is_trusted_ip(client_host):
+        raise HTTPException(
+            status_code=403,
+            detail="Administrative actions are restricted to trusted local network devices",
+        )
+
+
+def _require_authenticated_session(authorization: str | None) -> str:
+    token = _extract_bearer_token(authorization)
+    if not token:
+        raise HTTPException(status_code=401, detail="Authentication required")
+
+    now = time.monotonic()
+    _prune_expired_sessions(now)
+    token_hash = _hash_token(token)
+    expires_at = ACTIVE_SESSIONS.get(token_hash)
+    if expires_at is None or expires_at <= now:
+        ACTIVE_SESSIONS.pop(token_hash, None)
+        raise HTTPException(status_code=401, detail="Session expired or invalid")
+    return token_hash
 
 
 def get_cpu_temperature() -> float | None:
@@ -75,15 +152,16 @@ async def _delayed_reboot() -> None:
         pass
 
 
-@app.get("/stats")
-async def get_stats() -> dict[str, Any]:
-    """Collect Raspberry Pi system metrics and Minecraft RCON stats."""
-    # Prime CPU measurement and sample network counters over 1 second.
+async def collect_stats_snapshot(sample_seconds: float = 1.0) -> dict[str, Any]:
+    """Collect system and Minecraft metrics and append to rolling history."""
+    global LATEST_STATS
+
     psutil.cpu_percent(interval=None)
     t_start = time.monotonic()
     net_start = psutil.net_io_counters()
 
-    await asyncio.sleep(1.0)
+    if sample_seconds > 0:
+        await asyncio.sleep(sample_seconds)
 
     t_end = time.monotonic()
     net_end = psutil.net_io_counters()
@@ -103,8 +181,19 @@ async def get_stats() -> dict[str, Any]:
     except Exception:
         minecraft = {"online": False}
 
-    return {
-        "timestamp": int(time.time()),
+    now_ts = int(time.time())
+    mc_tps = minecraft.get("tps") if minecraft.get("online") else None
+    METRICS_HISTORY.append(
+        {
+            "timestamp": now_ts,
+            "cpu_percent": cpu_percent,
+            "cpu_temp_c": cpu_temp_c,
+            "tps": mc_tps,
+        }
+    )
+
+    snapshot = {
+        "timestamp": now_ts,
         "system": {
             "cpu_percent": cpu_percent,
             "ram": {
@@ -125,22 +214,119 @@ async def get_stats() -> dict[str, Any]:
             "uptime_seconds": uptime_seconds,
         },
         "minecraft": minecraft,
+        "history": list(METRICS_HISTORY),
     }
+    LATEST_STATS = snapshot
+    return snapshot
+
+
+async def _background_sampler() -> None:
+    """Continuously sample system and Minecraft telemetry every ~5 seconds."""
+    while True:
+        try:
+            await collect_stats_snapshot(sample_seconds=1.0)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        await asyncio.sleep(4.0)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(_background_sampler())
+    try:
+        yield
+    finally:
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+app = FastAPI(title="Pi Monitor", version="1.1.0", lifespan=lifespan)
+
+_allowed_origins_raw = os.environ.get("ALLOWED_ORIGINS", "").strip()
+if _allowed_origins_raw:
+    _allowed_origins = [o.strip() for o in _allowed_origins_raw.split(",") if o.strip() and o.strip() != "*"]
+    if _allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=_allowed_origins,
+            allow_credentials=False,
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type", "Authorization"],
+        )
+
+
+class LoginRequest(BaseModel):
+    secret: str
+
+
+class ActionRequest(BaseModel):
+    action: Literal["restart_server", "reboot"]
+
+
+@app.get("/stats")
+async def get_stats() -> dict[str, Any]:
+    """Return latest Raspberry Pi system metrics, Minecraft status, and rolling history."""
+    if LATEST_STATS is not None:
+        return {**LATEST_STATS, "history": list(METRICS_HISTORY)}
+    return await collect_stats_snapshot(sample_seconds=1.0)
+
+
+@app.get("/history")
+async def get_history() -> dict[str, Any]:
+    """Return the rolling history buffer of CPU, temperature, and TPS samples."""
+    return {"history": list(METRICS_HISTORY)}
+
+
+@app.post("/auth/login")
+async def login(payload: LoginRequest, request: Request) -> dict[str, Any]:
+    """Exchange the server-side ACTION_SECRET for a short-lived in-memory Bearer token."""
+    _require_trusted_client(request)
+
+    configured_secret = os.environ.get("ACTION_SECRET", "")
+    if not configured_secret:
+        raise HTTPException(status_code=503, detail="ACTION_SECRET is not configured on the server")
+
+    if not payload.secret or not hmac.compare_digest(payload.secret, configured_secret):
+        raise HTTPException(status_code=403, detail="Invalid administrator passcode")
+
+    now = time.monotonic()
+    _prune_expired_sessions(now)
+    if len(ACTIVE_SESSIONS) >= MAX_SESSIONS:
+        oldest_key = min(ACTIVE_SESSIONS, key=ACTIVE_SESSIONS.get)
+        ACTIVE_SESSIONS.pop(oldest_key, None)
+
+    ttl = _get_session_ttl()
+    token = secrets.token_urlsafe(32)
+    ACTIVE_SESSIONS[_hash_token(token)] = now + ttl
+    return {"token": token, "expires_in": ttl}
+
+
+@app.post("/auth/logout")
+async def logout(
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, str]:
+    """Revoke the active Bearer session token."""
+    token = _extract_bearer_token(authorization)
+    if token:
+        ACTIVE_SESSIONS.pop(_hash_token(token), None)
+    return {"status": "ok"}
 
 
 @app.post("/action")
 async def perform_action(
     payload: ActionRequest,
+    request: Request,
     background_tasks: BackgroundTasks,
-    x_action_secret: str | None = Header(default=None, alias="X-Action-Secret"),
+    authorization: str | None = Header(default=None, alias="Authorization"),
 ) -> dict[str, str]:
-    """Execute protected administrative actions authenticated by X-Action-Secret."""
-    configured_secret = os.environ.get("ACTION_SECRET", "")
-    if not configured_secret:
-        raise HTTPException(status_code=503, detail="ACTION_SECRET is not configured on the server")
-
-    if not x_action_secret or not hmac.compare_digest(x_action_secret, configured_secret):
-        raise HTTPException(status_code=403, detail="Invalid or missing X-Action-Secret header")
+    """Execute protected administrative actions authenticated via Bearer session token."""
+    _require_trusted_client(request)
+    _require_authenticated_session(authorization)
 
     if payload.action == "restart_server":
         service_name = os.environ.get("MC_SERVICE_NAME", "minecraft").strip() or "minecraft"

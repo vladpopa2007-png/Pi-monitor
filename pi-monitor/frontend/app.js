@@ -1,7 +1,15 @@
-const ACTION_SECRET = "change-me-to-a-strong-secret";
 const REFRESH_INTERVAL_MS = 5000;
 const FETCH_TIMEOUT_MS = 4500;
 const THEME_STORAGE_KEY = "pi-monitor-theme";
+const THRESHOLDS_STORAGE_KEY = "pi-monitor-thresholds";
+const MAX_LOCAL_HISTORY = 120;
+
+const DEFAULT_THRESHOLDS = {
+  cpuWarn: 60,
+  cpuCrit: 80,
+  tempWarn: 60,
+  tempCrit: 75,
+};
 
 const TONE_CLASSES = ["tone-good", "tone-warn", "tone-crit", "tone-muted"];
 
@@ -9,6 +17,7 @@ const elements = {
   connectionBanner: document.getElementById("connection-banner"),
   liveClock: document.getElementById("live-clock"),
   uptimeValue: document.getElementById("uptime-value"),
+  adminAuthBtn: document.getElementById("admin-auth-btn"),
   themeToggle: document.getElementById("theme-toggle"),
   cpuValue: document.getElementById("cpu-value"),
   cpuBar: document.getElementById("cpu-bar"),
@@ -30,10 +39,25 @@ const elements = {
   mcTps: document.getElementById("mc-tps"),
   mcPlayerCount: document.getElementById("mc-player-count"),
   mcPlayers: document.getElementById("mc-players"),
+  historyChart: document.getElementById("history-chart"),
+  historySummary: document.getElementById("history-summary"),
+  historyFilterBtns: Array.from(document.querySelectorAll(".filter-btn")),
   btnRestart: document.getElementById("btn-restart"),
   btnReboot: document.getElementById("btn-reboot"),
+  thresholdForm: document.getElementById("threshold-form"),
+  inputCpuWarn: document.getElementById("input-cpu-warn"),
+  inputCpuCrit: document.getElementById("input-cpu-crit"),
+  inputTempWarn: document.getElementById("input-temp-warn"),
+  inputTempCrit: document.getElementById("input-temp-crit"),
+  btnResetThresholds: document.getElementById("btn-reset-thresholds"),
+  configFeedback: document.getElementById("config-feedback"),
   lastUpdated: document.getElementById("last-updated"),
   statusError: document.getElementById("status-error"),
+  authDialog: document.getElementById("auth-dialog"),
+  authForm: document.getElementById("auth-form"),
+  adminPasscode: document.getElementById("admin-passcode"),
+  authError: document.getElementById("auth-error"),
+  authCancel: document.getElementById("auth-cancel"),
   confirmDialog: document.getElementById("confirm-dialog"),
   confirmTitle: document.getElementById("confirm-title"),
   confirmMessage: document.getElementById("confirm-message"),
@@ -41,8 +65,15 @@ const elements = {
   confirmAccept: document.getElementById("confirm-accept"),
 };
 
+// Admin session token is held strictly in JS memory (never persisted to storage).
+let adminSessionToken = null;
+let pendingActionAfterAuth = null;
 let pendingAction = null;
 let statsInFlight = false;
+let thresholds = { ...DEFAULT_THRESHOLDS };
+let lastSystemStats = null;
+let historyPoints = [];
+let activeSeries = "all";
 
 function setTone(element, toneClass) {
   if (!element) {
@@ -52,40 +83,40 @@ function setTone(element, toneClass) {
   element.classList.add(toneClass);
 }
 
-function getPercentTone(percent) {
+function getPercentTone(percent, warn = 60, crit = 80) {
   if (typeof percent !== "number" || Number.isNaN(percent)) {
     return "tone-muted";
   }
-  if (percent < 60) {
+  if (percent < warn) {
     return "tone-good";
   }
-  if (percent <= 80) {
+  if (percent <= crit) {
     return "tone-warn";
   }
   return "tone-crit";
 }
 
-function getTempTone(tempC) {
+function getTempTone(tempC, warn = thresholds.tempWarn, crit = thresholds.tempCrit) {
   if (typeof tempC !== "number" || Number.isNaN(tempC)) {
     return "tone-muted";
   }
-  if (tempC < 60) {
+  if (tempC < warn) {
     return "tone-good";
   }
-  if (tempC <= 75) {
+  if (tempC <= crit) {
     return "tone-warn";
   }
   return "tone-crit";
 }
 
-function getTempLabel(tempC) {
+function getTempLabel(tempC, warn = thresholds.tempWarn, crit = thresholds.tempCrit) {
   if (typeof tempC !== "number" || Number.isNaN(tempC)) {
     return "Sensor unavailable";
   }
-  if (tempC < 60) {
+  if (tempC < warn) {
     return "Normal";
   }
-  if (tempC <= 75) {
+  if (tempC <= crit) {
     return "Warm";
   }
   return "Hot";
@@ -140,15 +171,29 @@ function updateClock() {
   elements.liveClock.textContent = formatTimeHMS(new Date());
 }
 
+function updateAdminButton() {
+  if (!elements.adminAuthBtn) {
+    return;
+  }
+  const unlocked = Boolean(adminSessionToken);
+  elements.adminAuthBtn.textContent = unlocked ? "Lock" : "Unlock";
+  elements.adminAuthBtn.classList.toggle("is-unlocked", unlocked);
+  elements.adminAuthBtn.setAttribute(
+    "aria-label",
+    unlocked ? "Lock admin controls" : "Unlock admin controls"
+  );
+}
+
 function renderSystemStats(system) {
   if (!system) {
     return;
   }
+  lastSystemStats = system;
 
   elements.uptimeValue.textContent = formatUptime(system.uptime_seconds);
 
   const cpu = system.cpu_percent;
-  const cpuTone = getPercentTone(cpu);
+  const cpuTone = getPercentTone(cpu, thresholds.cpuWarn, thresholds.cpuCrit);
   elements.cpuValue.textContent = typeof cpu === "number" ? `${cpu.toFixed(1)}%` : "--%";
   setTone(elements.cpuValue, cpuTone);
   setTone(elements.cpuBar, cpuTone);
@@ -179,9 +224,9 @@ function renderSystemStats(system) {
   elements.diskBar.style.width = `${clampPercent(disk.percent)}%`;
 
   const temp = system.cpu_temp_c;
-  const tempTone = getTempTone(temp);
+  const tempTone = getTempTone(temp, thresholds.tempWarn, thresholds.tempCrit);
   elements.tempValue.textContent = typeof temp === "number" ? `${temp.toFixed(1)}°C` : "--°C";
-  elements.tempStatus.textContent = getTempLabel(temp);
+  elements.tempStatus.textContent = getTempLabel(temp, thresholds.tempWarn, thresholds.tempCrit);
   setTone(elements.tempValue, tempTone);
   setTone(elements.tempBar, tempTone);
   elements.tempBar.style.width =
@@ -252,6 +297,93 @@ function renderMinecraftStats(mc) {
   }
 }
 
+function buildSvgPath(points, accessor, maxScale) {
+  const width = 600;
+  const height = 110;
+  const padY = 8;
+  const usableH = height - padY * 2;
+  const n = points.length;
+  if (n === 0) {
+    return "";
+  }
+
+  let d = "";
+  let penDown = false;
+
+  for (let i = 0; i < n; i += 1) {
+    const val = accessor(points[i]);
+    if (typeof val !== "number" || Number.isNaN(val)) {
+      penDown = false;
+      continue;
+    }
+    const x = n === 1 ? width / 2 : (i / (n - 1)) * width;
+    const clamped = Math.max(0, Math.min(maxScale, val));
+    const y = padY + usableH * (1 - clamped / maxScale);
+    d += `${penDown ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)} `;
+    penDown = true;
+  }
+
+  return d.trim();
+}
+
+function renderHistoryChart() {
+  if (!elements.historyChart || !elements.historySummary) {
+    return;
+  }
+
+  const svgNS = "http://www.w3.org/2000/svg";
+  elements.historyChart.replaceChildren();
+
+  for (const y of [10, 55, 100]) {
+    const line = document.createElementNS(svgNS, "line");
+    line.setAttribute("x1", "0");
+    line.setAttribute("x2", "600");
+    line.setAttribute("y1", String(y));
+    line.setAttribute("y2", String(y));
+    line.setAttribute("stroke", "var(--grid-line)");
+    line.setAttribute("stroke-width", "1");
+    elements.historyChart.appendChild(line);
+  }
+
+  if (historyPoints.length === 0) {
+    elements.historySummary.textContent = "Collecting samples...";
+    return;
+  }
+
+  const cpuVals = historyPoints.map((p) => p.cpu_percent).filter((v) => typeof v === "number");
+  const tempVals = historyPoints.map((p) => p.cpu_temp_c).filter((v) => typeof v === "number");
+  const tpsVals = historyPoints.map((p) => p.tps).filter((v) => typeof v === "number");
+
+  const peakCpu = cpuVals.length ? `${Math.max(...cpuVals).toFixed(1)}%` : "--";
+  const peakTemp = tempVals.length ? `${Math.max(...tempVals).toFixed(1)}°C` : "--";
+  const minTps = tpsVals.length ? `${Math.min(...tpsVals).toFixed(1)}` : "--";
+  elements.historySummary.textContent = `Peak CPU ${peakCpu} · Peak Temp ${peakTemp} · Min TPS ${minTps} (${historyPoints.length} pts)`;
+
+  const seriesDefs = [
+    { key: "cpu", accessor: (p) => p.cpu_percent, max: 100, color: "var(--series-cpu)" },
+    { key: "temp", accessor: (p) => p.cpu_temp_c, max: 100, color: "var(--series-temp)" },
+    { key: "tps", accessor: (p) => p.tps, max: 20, color: "var(--series-tps)" },
+  ];
+
+  for (const series of seriesDefs) {
+    if (activeSeries !== "all" && activeSeries !== series.key) {
+      continue;
+    }
+    const d = buildSvgPath(historyPoints, series.accessor, series.max);
+    if (!d) {
+      continue;
+    }
+    const path = document.createElementNS(svgNS, "path");
+    path.setAttribute("d", d);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", series.color);
+    path.setAttribute("stroke-width", "2.2");
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    elements.historyChart.appendChild(path);
+  }
+}
+
 function setConnectionError(message) {
   if (message) {
     elements.connectionBanner.hidden = false;
@@ -295,6 +427,22 @@ async function fetchStats() {
     const data = await response.json();
     renderSystemStats(data.system);
     renderMinecraftStats(data.minecraft);
+
+    if (Array.isArray(data.history)) {
+      historyPoints = data.history.slice(-MAX_LOCAL_HISTORY);
+    } else if (data.system) {
+      historyPoints.push({
+        timestamp: data.timestamp || Math.floor(Date.now() / 1000),
+        cpu_percent: data.system.cpu_percent,
+        cpu_temp_c: data.system.cpu_temp_c,
+        tps: data.minecraft && data.minecraft.online ? data.minecraft.tps : null,
+      });
+      if (historyPoints.length > MAX_LOCAL_HISTORY) {
+        historyPoints = historyPoints.slice(-MAX_LOCAL_HISTORY);
+      }
+    }
+    renderHistoryChart();
+
     setConnectionError("");
     elements.lastUpdated.textContent = `Last updated: ${formatTimeHMS(new Date())}`;
   } catch (err) {
@@ -304,6 +452,90 @@ async function fetchStats() {
     window.clearTimeout(timeoutId);
     statsInFlight = false;
   }
+}
+
+function openAuthDialog(nextAction = null) {
+  pendingActionAfterAuth = nextAction;
+  if (elements.adminPasscode) {
+    elements.adminPasscode.value = "";
+  }
+  if (elements.authError) {
+    elements.authError.textContent = "";
+    elements.authError.hidden = true;
+  }
+  if (typeof elements.authDialog.showModal === "function") {
+    elements.authDialog.showModal();
+  } else {
+    elements.authDialog.setAttribute("open", "");
+  }
+}
+
+function closeAuthDialog() {
+  if (typeof elements.authDialog.close === "function" && elements.authDialog.open) {
+    elements.authDialog.close();
+  } else {
+    elements.authDialog.removeAttribute("open");
+  }
+}
+
+async function handleAuthSubmit(event) {
+  event.preventDefault();
+  const secret = elements.adminPasscode.value;
+  if (!secret) {
+    elements.authError.textContent = "Passcode is required";
+    elements.authError.hidden = false;
+    return;
+  }
+
+  try {
+    const response = await fetch("/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ secret }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.token) {
+      throw new Error(data.detail || `Authentication failed (HTTP ${response.status})`);
+    }
+
+    adminSessionToken = data.token;
+    updateAdminButton();
+    const nextAction = pendingActionAfterAuth;
+    pendingActionAfterAuth = null;
+    closeAuthDialog();
+    showActionStatus("Admin session unlocked", true);
+    if (nextAction) {
+      openConfirmDialog(nextAction);
+    }
+  } catch (err) {
+    elements.authError.textContent = err.message || "Authentication failed";
+    elements.authError.hidden = false;
+  }
+}
+
+async function lockAdminSession() {
+  const token = adminSessionToken;
+  adminSessionToken = null;
+  updateAdminButton();
+  if (token) {
+    try {
+      await fetch("/auth/logout", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+    } catch {
+      // Ignore logout network failures after clearing local in-memory token.
+    }
+  }
+  showActionStatus("Admin session locked", true);
+}
+
+function requestProtectedAction(action) {
+  if (!adminSessionToken) {
+    openAuthDialog(action);
+    return;
+  }
+  openConfirmDialog(action);
 }
 
 function openConfirmDialog(action) {
@@ -337,6 +569,11 @@ function closeConfirmDialog() {
 }
 
 async function executeAction(action) {
+  if (!adminSessionToken) {
+    openAuthDialog(action);
+    return;
+  }
+
   elements.btnRestart.disabled = true;
   elements.btnReboot.disabled = true;
   showActionStatus(
@@ -349,12 +586,18 @@ async function executeAction(action) {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-Action-Secret": ACTION_SECRET,
+        Authorization: `Bearer ${adminSessionToken}`,
       },
       body: JSON.stringify({ action }),
     });
 
     const data = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      adminSessionToken = null;
+      updateAdminButton();
+      openAuthDialog(action);
+      throw new Error("Session expired — please unlock again");
+    }
     if (!response.ok) {
       throw new Error(data.detail || `Action failed (HTTP ${response.status})`);
     }
@@ -403,17 +646,171 @@ function toggleTheme() {
   applyTheme(current === "light" ? "dark" : "light");
 }
 
+function isValidThresholds(candidate) {
+  if (!candidate || typeof candidate !== "object") {
+    return false;
+  }
+  const { cpuWarn, cpuCrit, tempWarn, tempCrit } = candidate;
+  const nums = [cpuWarn, cpuCrit, tempWarn, tempCrit];
+  if (nums.some((val) => typeof val !== "number" || !Number.isFinite(val))) {
+    return false;
+  }
+  if (cpuWarn < 1 || cpuCrit > 100 || cpuWarn >= cpuCrit) {
+    return false;
+  }
+  if (tempWarn < 1 || tempCrit > 125 || tempWarn >= tempCrit) {
+    return false;
+  }
+  return true;
+}
+
+function loadSavedThresholds() {
+  try {
+    const raw = window.localStorage.getItem(THRESHOLDS_STORAGE_KEY);
+    if (!raw) {
+      return { ...DEFAULT_THRESHOLDS };
+    }
+    const parsed = JSON.parse(raw);
+    return isValidThresholds(parsed) ? parsed : { ...DEFAULT_THRESHOLDS };
+  } catch {
+    return { ...DEFAULT_THRESHOLDS };
+  }
+}
+
+function saveThresholds(nextThresholds) {
+  try {
+    window.localStorage.setItem(THRESHOLDS_STORAGE_KEY, JSON.stringify(nextThresholds));
+  } catch {
+    // Ignore storage errors in restricted browser contexts.
+  }
+}
+
+function populateThresholdInputs(values) {
+  if (elements.inputCpuWarn) elements.inputCpuWarn.value = String(values.cpuWarn);
+  if (elements.inputCpuCrit) elements.inputCpuCrit.value = String(values.cpuCrit);
+  if (elements.inputTempWarn) elements.inputTempWarn.value = String(values.tempWarn);
+  if (elements.inputTempCrit) elements.inputTempCrit.value = String(values.tempCrit);
+}
+
+function showConfigFeedback(message, isError) {
+  if (!elements.configFeedback) {
+    return;
+  }
+  elements.configFeedback.textContent = message;
+  elements.configFeedback.classList.toggle("is-error", Boolean(isError));
+  elements.configFeedback.classList.toggle("is-saved", !isError);
+  elements.configFeedback.hidden = false;
+}
+
+function handleThresholdSubmit(event) {
+  event.preventDefault();
+
+  const candidate = {
+    cpuWarn: Number(elements.inputCpuWarn.value),
+    cpuCrit: Number(elements.inputCpuCrit.value),
+    tempWarn: Number(elements.inputTempWarn.value),
+    tempCrit: Number(elements.inputTempCrit.value),
+  };
+
+  if (
+    !Number.isFinite(candidate.cpuWarn) ||
+    !Number.isFinite(candidate.cpuCrit) ||
+    candidate.cpuWarn < 1 ||
+    candidate.cpuCrit > 100 ||
+    candidate.cpuWarn >= candidate.cpuCrit
+  ) {
+    showConfigFeedback("CPU thresholds must satisfy 1 ≤ Warn < Crit ≤ 100%", true);
+    return;
+  }
+
+  if (
+    !Number.isFinite(candidate.tempWarn) ||
+    !Number.isFinite(candidate.tempCrit) ||
+    candidate.tempWarn < 1 ||
+    candidate.tempCrit > 125 ||
+    candidate.tempWarn >= candidate.tempCrit
+  ) {
+    showConfigFeedback("Temp thresholds must satisfy 1 ≤ Warn < Crit ≤ 125°C", true);
+    return;
+  }
+
+  thresholds = candidate;
+  saveThresholds(thresholds);
+  if (lastSystemStats) {
+    renderSystemStats(lastSystemStats);
+  }
+  showConfigFeedback("Saved to localStorage", false);
+}
+
+function handleThresholdReset() {
+  thresholds = { ...DEFAULT_THRESHOLDS };
+  populateThresholdInputs(thresholds);
+  saveThresholds(thresholds);
+  if (lastSystemStats) {
+    renderSystemStats(lastSystemStats);
+  }
+  showConfigFeedback("Reset to defaults", false);
+}
+
 function init() {
   applyTheme(loadSavedTheme());
   if (elements.themeToggle) {
     elements.themeToggle.addEventListener("click", toggleTheme);
   }
 
+  updateAdminButton();
+  if (elements.adminAuthBtn) {
+    elements.adminAuthBtn.addEventListener("click", () => {
+      if (adminSessionToken) {
+        lockAdminSession();
+      } else {
+        openAuthDialog(null);
+      }
+    });
+  }
+
+  thresholds = loadSavedThresholds();
+  populateThresholdInputs(thresholds);
+  if (elements.thresholdForm) {
+    elements.thresholdForm.addEventListener("submit", handleThresholdSubmit);
+  }
+  if (elements.btnResetThresholds) {
+    elements.btnResetThresholds.addEventListener("click", handleThresholdReset);
+  }
+
+  for (const btn of elements.historyFilterBtns) {
+    btn.addEventListener("click", () => {
+      activeSeries = btn.dataset.series || "all";
+      for (const other of elements.historyFilterBtns) {
+        other.classList.toggle("is-active", other === btn);
+      }
+      renderHistoryChart();
+    });
+  }
+
   updateClock();
   window.setInterval(updateClock, 1000);
 
-  elements.btnRestart.addEventListener("click", () => openConfirmDialog("restart_server"));
-  elements.btnReboot.addEventListener("click", () => openConfirmDialog("reboot"));
+  elements.btnRestart.addEventListener("click", () => requestProtectedAction("restart_server"));
+  elements.btnReboot.addEventListener("click", () => requestProtectedAction("reboot"));
+
+  if (elements.authForm) {
+    elements.authForm.addEventListener("submit", handleAuthSubmit);
+  }
+  if (elements.authCancel) {
+    elements.authCancel.addEventListener("click", () => {
+      pendingActionAfterAuth = null;
+      closeAuthDialog();
+    });
+  }
+  if (elements.authDialog) {
+    elements.authDialog.addEventListener("click", (event) => {
+      if (event.target === elements.authDialog) {
+        pendingActionAfterAuth = null;
+        closeAuthDialog();
+      }
+    });
+  }
 
   elements.confirmCancel.addEventListener("click", closeConfirmDialog);
   elements.confirmAccept.addEventListener("click", () => {
