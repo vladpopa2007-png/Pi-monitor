@@ -1,1 +1,84 @@
 @import "tailwindcss";
+
+/* ==========================================================================
+   Pi-monitor design system — Tailwind v4 theme tokens
+   Mirrors pi-monitor/frontend/style.css so both frontends share one palette.
+   Light theme is applied via data-theme="light" on the root element.
+   ========================================================================== */
+@theme {
+  /* Surfaces */
+  --color-bg-page: #0a0b0f;
+  --color-bg-card: #11131c;
+  --color-bg-elevated: #181a24;
+  --color-bg-input: #0f111a;
+  --color-track-bg: #161821;
+
+  /* Borders */
+  --color-border: #262a36;
+  --color-border-hover: #374151;
+  --color-border-focus: #6366f1;
+
+  /* Text */
+  --color-text-primary: #e5e7eb;
+  --color-text-secondary: #9ca3af;
+  --color-text-muted: #6b7280;
+
+  /* Status */
+  --color-good: #34d399;
+  --color-warn: #fbbf24;
+  --color-crit: #f87171;
+  --color-muted: #6b7280;
+
+  /* Chart series */
+  --color-series-cpu: #60a5fa;
+  --color-series-temp: #f59e0b;
+  --color-series-tps: #34d399;
+  --color-grid-line: #1f2330;
+
+  /* Radius */
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-full: 9999px;
+
+  /* Shadows */
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.40);
+  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.45), 0 1px 2px -1px rgb(0 0 0 / 0.35);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.45), 0 2px 4px -2px rgb(0 0 0 / 0.30);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.50), 0 4px 6px -4px rgb(0 0 0 / 0.35);
+  --shadow-glow-good: 0 0 12px rgb(52 211 153 / 0.45);
+  --shadow-glow-crit: 0 0 12px rgb(248 113 113 / 0.45);
+
+  /* Typography */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", monospace;
+}
+
+:root[data-theme="light"] {
+  --color-bg-page: #f8fafc;
+  --color-bg-card: #ffffff;
+  --color-bg-elevated: #f1f5f9;
+  --color-bg-input: #ffffff;
+  --color-track-bg: #e2e8f0;
+  --color-border: #cbd5e1;
+  --color-border-hover: #94a3b8;
+  --color-border-focus: #4f46e5;
+  --color-text-primary: #0f172a;
+  --color-text-secondary: #475569;
+  --color-text-muted: #64748b;
+  --color-good: #15803d;
+  --color-warn: #b45309;
+  --color-crit: #b91c1c;
+  --color-muted: #64748b;
+  --color-series-cpu: #2563eb;
+  --color-series-temp: #b45309;
+  --color-series-tps: #15803d;
+  --color-grid-line: #e2e8f0;
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.08), 0 1px 2px -1px rgb(0 0 0 / 0.05);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.08);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.06);
+  --shadow-glow-good: 0 0 10px rgb(21 128 61 / 0.20);
+  --shadow-glow-crit: 0 0 10px rgb(185 28 28 / 0.20);
+}

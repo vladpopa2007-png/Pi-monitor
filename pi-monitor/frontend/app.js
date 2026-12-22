@@ -73,12 +73,37 @@ const elements = {
   confirmMessage: document.getElementById("confirm-message"),
   confirmCancel: document.getElementById("confirm-cancel"),
   confirmAccept: document.getElementById("confirm-accept"),
+  // Minecraft server control panel inputs / buttons
+  inputServerCommand: document.getElementById("input-server-command"),
+  btnServerCommand: document.getElementById("btn-server-command"),
+  inputServerSay: document.getElementById("input-server-say"),
+  btnServerSay: document.getElementById("btn-server-say"),
+  inputServerOp: document.getElementById("input-server-op"),
+  btnServerOp: document.getElementById("btn-server-op"),
+  inputServerDeop: document.getElementById("input-server-deop"),
+  btnServerDeop: document.getElementById("btn-server-deop"),
+  inputWlAdd: document.getElementById("input-wl-add"),
+  btnWlAdd: document.getElementById("btn-wl-add"),
+  inputWlRemove: document.getElementById("input-wl-remove"),
+  btnWlRemove: document.getElementById("btn-wl-remove"),
+  btnWlList: document.getElementById("btn-wl-list"),
+  inputKickPlayer: document.getElementById("input-kick-player"),
+  inputKickReason: document.getElementById("input-kick-reason"),
+  btnKick: document.getElementById("btn-kick"),
+  inputBanPlayer: document.getElementById("input-ban-player"),
+  inputBanReason: document.getElementById("input-ban-reason"),
+  btnBan: document.getElementById("btn-ban"),
+  inputPardon: document.getElementById("input-pardon"),
+  btnPardon: document.getElementById("btn-pardon"),
+  btnSaveAll: document.getElementById("btn-save-all"),
+  btnStopServer: document.getElementById("btn-stop-server"),
 };
 
 // Admin session token is held strictly in JS memory (never persisted to storage).
 let adminSessionToken = null;
 let pendingActionAfterAuth = null;
 let pendingAction = null;
+let pendingControl = null;
 let statsInFlight = false;
 let thresholds = { ...DEFAULT_THRESHOLDS };
 let lastSystemStats = null;
@@ -935,6 +960,244 @@ async function executeAction(action) {
   }
 }
 
+function escapeHtml(unsafe) {
+  return String(unsafe ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+/**
+ * Reuses the existing confirm-dialog DOM (confirmDialog/confirmTitle/
+ * confirmMessage/confirmAccept/confirmCancel/closeConfirmDialog) but with
+ * custom title/message/accept label and a caller-supplied confirm callback.
+ */
+function openControlDialog({ title, message, acceptLabel = "Confirm", onConfirm }) {
+  pendingControl = onConfirm;
+  elements.confirmTitle.textContent = title;
+  elements.confirmMessage.textContent = message;
+  elements.confirmAccept.textContent = acceptLabel;
+  if (typeof elements.confirmDialog.showModal === "function") {
+    elements.confirmDialog.showModal();
+  } else {
+    elements.confirmDialog.setAttribute("open", "");
+  }
+}
+
+async function postControl(endpoint, payload) {
+  if (!adminSessionToken) {
+    showActionStatus("Admin session required — unlock first", false);
+    return;
+  }
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${adminSessionToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      adminSessionToken = null;
+      updateAdminButton();
+      showActionStatus("Session expired — please unlock again", false);
+      return;
+    }
+    if (!response.ok) {
+      throw new Error(data.detail || `Request failed (HTTP ${response.status})`);
+    }
+    showActionStatus(data.message || "Action completed", true);
+    addClientEvent(data.message || "Server control action completed", "info");
+  } catch (err) {
+    showActionStatus(err.message || "Server control request failed", false);
+  }
+}
+
+async function handleSendCommand() {
+  const value = elements.inputServerCommand.value.trim();
+  if (!value) {
+    showActionStatus("Command is required", false);
+    return;
+  }
+  openControlDialog({
+    title: "Send Minecraft command?",
+    message: `Run: ${escapeHtml(value)}`,
+    acceptLabel: "Send command",
+    onConfirm: () => postControl("/minecraft/command", { command: value }),
+  });
+}
+
+async function handleSay() {
+  const value = elements.inputServerSay.value.trim();
+  if (!value) {
+    showActionStatus("Message is required", false);
+    return;
+  }
+  openControlDialog({
+    title: "Broadcast message?",
+    message: `Say: ${escapeHtml(value)}`,
+    acceptLabel: "Send",
+    onConfirm: () => postControl("/minecraft/say", { message: value }),
+  });
+}
+
+async function handleOp() {
+  const value = elements.inputServerOp.value.trim();
+  if (!value) {
+    showActionStatus("Player name is required", false);
+    return;
+  }
+  openControlDialog({
+    title: "Op player?",
+    message: `Grant operator status to ${escapeHtml(value)}?`,
+    acceptLabel: "Op",
+    onConfirm: () => postControl("/minecraft/op", { player: value }),
+  });
+}
+
+async function handleDeop() {
+  const value = elements.inputServerDeop.value.trim();
+  if (!value) {
+    showActionStatus("Player name is required", false);
+    return;
+  }
+  openControlDialog({
+    title: "Deop player?",
+    message: `Remove operator status from ${escapeHtml(value)}?`,
+    acceptLabel: "Deop",
+    onConfirm: () => postControl("/minecraft/deop", { player: value }),
+  });
+}
+
+async function handleWhitelistAdd() {
+  const value = elements.inputWlAdd.value.trim();
+  if (!value) {
+    showActionStatus("Player name is required", false);
+    return;
+  }
+  openControlDialog({
+    title: "Add to whitelist?",
+    message: `Add ${escapeHtml(value)} to the server whitelist?`,
+    acceptLabel: "Add",
+    onConfirm: () => postControl("/minecraft/whitelist/add", { player: value }),
+  });
+}
+
+async function handleWhitelistRemove() {
+  const value = elements.inputWlRemove.value.trim();
+  if (!value) {
+    showActionStatus("Player name is required", false);
+    return;
+  }
+  openControlDialog({
+    title: "Remove from whitelist?",
+    message: `Remove ${escapeHtml(value)} from the server whitelist?`,
+    acceptLabel: "Remove",
+    onConfirm: () => postControl("/minecraft/whitelist/remove", { player: value }),
+  });
+}
+
+async function handleWhitelistList() {
+  openControlDialog({
+    title: "List whitelist?",
+    message: "Fetch the current server whitelist from the backend?",
+    acceptLabel: "List",
+    onConfirm: () => {
+      if (!adminSessionToken) {
+        showActionStatus("Admin session required — unlock first", false);
+        return;
+      }
+      fetch("/minecraft/whitelist/list", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${adminSessionToken}` },
+      })
+        .then(async (response) => {
+          const data = await response.json().catch(() => ({}));
+          if (response.status === 401) {
+            adminSessionToken = null;
+            updateAdminButton();
+            showActionStatus("Session expired — please unlock again", false);
+            return;
+          }
+          if (!response.ok) {
+            throw new Error(data.detail || `Request failed (HTTP ${response.status})`);
+          }
+          showActionStatus(data.message || "Whitelist listed", true);
+          addClientEvent(data.message || "Whitelist listed", "info");
+        })
+        .catch((err) => {
+          showActionStatus(err.message || "Failed to list whitelist", false);
+        });
+    },
+  });
+}
+
+async function handleKick() {
+  const player = elements.inputKickPlayer.value.trim();
+  const reason = elements.inputKickReason.value.trim();
+  if (!player) {
+    showActionStatus("Player name is required", false);
+    return;
+  }
+  openControlDialog({
+    title: "Kick player?",
+    message: `Kick ${escapeHtml(player)}${reason ? ` — ${escapeHtml(reason)}` : ""}?`,
+    acceptLabel: "Kick",
+    onConfirm: () => postControl("/minecraft/kick", { player, reason }),
+  });
+}
+
+async function handleBan() {
+  const player = elements.inputBanPlayer.value.trim();
+  const reason = elements.inputBanReason.value.trim();
+  if (!player) {
+    showActionStatus("Player name is required", false);
+    return;
+  }
+  openControlDialog({
+    title: "Ban player?",
+    message: `Ban ${escapeHtml(player)}${reason ? ` — ${escapeHtml(reason)}` : ""}?`,
+    acceptLabel: "Ban",
+    onConfirm: () => postControl("/minecraft/ban", { player, reason }),
+  });
+}
+
+async function handlePardon() {
+  const value = elements.inputPardon.value.trim();
+  if (!value) {
+    showActionStatus("Player name is required", false);
+    return;
+  }
+  openControlDialog({
+    title: "Pardon player?",
+    message: `Pardon ${escapeHtml(value)} (remove ban)?`,
+    acceptLabel: "Pardon",
+    onConfirm: () => postControl("/minecraft/pardon", { player: value }),
+  });
+}
+
+async function handleSaveAll() {
+  openControlDialog({
+    title: "Save-all?",
+    message: "Flush all Minecraft world chunks to disk?",
+    acceptLabel: "Save",
+    onConfirm: () => postControl("/minecraft/save-all", {}),
+  });
+}
+
+async function handleStopServer() {
+  openControlDialog({
+    title: "Stop server?",
+    message: "Shut down the Minecraft server. Players will be disconnected.",
+    acceptLabel: "Stop server",
+    onConfirm: () => postControl("/minecraft/stop", {}),
+  });
+}
+
 function loadSavedTheme() {
   try {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
@@ -1134,6 +1397,117 @@ function init() {
   elements.btnRestart.addEventListener("click", () => requestProtectedAction("restart_server"));
   elements.btnReboot.addEventListener("click", () => requestProtectedAction("reboot"));
 
+  // Minecraft server control panel — each opens a confirmation dialog, then
+  // calls its backend endpoint with the admin session token.
+  if (elements.btnServerCommand) {
+    elements.btnServerCommand.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleSendCommand);
+        return;
+      }
+      handleSendCommand();
+    });
+  }
+  if (elements.btnServerSay) {
+    elements.btnServerSay.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleSay);
+        return;
+      }
+      handleSay();
+    });
+  }
+  if (elements.btnServerOp) {
+    elements.btnServerOp.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleOp);
+        return;
+      }
+      handleOp();
+    });
+  }
+  if (elements.btnServerDeop) {
+    elements.btnServerDeop.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleDeop);
+        return;
+      }
+      handleDeop();
+    });
+  }
+  if (elements.btnWlAdd) {
+    elements.btnWlAdd.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleWhitelistAdd);
+        return;
+      }
+      handleWhitelistAdd();
+    });
+  }
+  if (elements.btnWlRemove) {
+    elements.btnWlRemove.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleWhitelistRemove);
+        return;
+      }
+      handleWhitelistRemove();
+    });
+  }
+  if (elements.btnWlList) {
+    elements.btnWlList.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleWhitelistList);
+        return;
+      }
+      handleWhitelistList();
+    });
+  }
+  if (elements.btnKick) {
+    elements.btnKick.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleKick);
+        return;
+      }
+      handleKick();
+    });
+  }
+  if (elements.btnBan) {
+    elements.btnBan.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleBan);
+        return;
+      }
+      handleBan();
+    });
+  }
+  if (elements.btnPardon) {
+    elements.btnPardon.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handlePardon);
+        return;
+      }
+      handlePardon();
+    });
+  }
+  if (elements.btnSaveAll) {
+    elements.btnSaveAll.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleSaveAll);
+        return;
+      }
+      handleSaveAll();
+    });
+  }
+  if (elements.btnStopServer) {
+    elements.btnStopServer.addEventListener("click", () => {
+      if (!adminSessionToken) {
+        openAuthDialog(handleStopServer);
+        return;
+      }
+      handleStopServer();
+    });
+  }
+
   if (elements.authForm) {
     elements.authForm.addEventListener("submit", handleAuthSubmit);
   }
@@ -1155,7 +1529,14 @@ function init() {
   elements.confirmCancel.addEventListener("click", closeConfirmDialog);
   elements.confirmAccept.addEventListener("click", () => {
     const action = pendingAction;
+    const control = pendingControl;
+    pendingAction = null;
+    pendingControl = null;
     closeConfirmDialog();
+    if (control) {
+      control();
+      return;
+    }
     if (action) {
       executeAction(action);
     }

@@ -23,7 +23,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from mc_rcon import get_minecraft_stats, run_minecraft_ping_test
+from mc_rcon import (
+    MCRconException,
+    get_minecraft_stats,
+    run_minecraft_ping_test,
+    rcon_say,
+    rcon_op,
+    rcon_deop,
+    rcon_whitelist,
+    rcon_kick,
+    rcon_ban,
+    rcon_pardon,
+    rcon_stop,
+    rcon_save_all,
+    rcon_command,
+)
 
 THERMAL_ZONE_PATH = Path("/sys/class/thermal/thermal_zone0/temp")
 POWER_SUPPLY_PATH = Path("/sys/class/power_supply")
@@ -139,6 +153,15 @@ def _require_authenticated_session(authorization: str | None) -> str:
         ACTIVE_SESSIONS.pop(token_hash, None)
         raise HTTPException(status_code=401, detail="Session expired or invalid")
     return token_hash
+
+
+def _require_minecraft_auth(
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> None:
+    """Require trusted IP + valid Bearer session for Minecraft control endpoints."""
+    _require_trusted_client(request)
+    _require_authenticated_session(authorization)
 
 
 def get_cpu_temperature() -> float | None:
@@ -578,6 +601,41 @@ class ActionRequest(BaseModel):
     action: Literal["restart_server", "reboot"]
 
 
+class MinecraftCommandRequest(BaseModel):
+    command: str
+
+
+class MinecraftSayRequest(BaseModel):
+    message: str
+
+
+class MinecraftOpRequest(BaseModel):
+    player: str
+
+
+class MinecraftDeopRequest(BaseModel):
+    player: str
+
+
+class MinecraftWhitelistRequest(BaseModel):
+    action: Literal["add", "remove", "list"]
+    player: str | None = None
+
+
+class MinecraftKickRequest(BaseModel):
+    player: str
+    reason: str | None = None
+
+
+class MinecraftBanRequest(BaseModel):
+    player: str
+    reason: str | None = None
+
+
+class MinecraftPardonRequest(BaseModel):
+    player: str
+
+
 @app.get("/stats")
 async def get_stats() -> dict[str, Any]:
     """Return latest Raspberry Pi system metrics, Minecraft status, rolling history, and recent events."""
@@ -691,6 +749,176 @@ async def perform_action(
         }
 
     raise HTTPException(status_code=400, detail="Unsupported action")
+
+
+@app.post("/minecraft/command")
+async def minecraft_command(
+    payload: MinecraftCommandRequest,
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    """Run an arbitrary RCON command on the Minecraft server."""
+    _require_minecraft_auth(request, authorization)
+    try:
+        response = await asyncio.to_thread(rcon_command, payload.command)
+    except MCRconException as exc:
+        raise HTTPException(status_code=502, detail=f"RCON error: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail=f"RCON connection failed: {exc}") from exc
+    return {"status": "ok", "command": payload.command, "response": response}
+
+
+@app.post("/minecraft/say")
+async def minecraft_say(
+    payload: MinecraftSayRequest,
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    """Broadcast a message to all players on the Minecraft server."""
+    _require_minecraft_auth(request, authorization)
+    try:
+        response = await asyncio.to_thread(rcon_say, payload.message)
+    except MCRconException as exc:
+        raise HTTPException(status_code=502, detail=f"RCON error: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail=f"RCON connection failed: {exc}") from exc
+    return {"status": "ok", "response": response}
+
+
+@app.post("/minecraft/op")
+async def minecraft_op(
+    payload: MinecraftOpRequest,
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    """Give operator status to a Minecraft player."""
+    _require_minecraft_auth(request, authorization)
+    try:
+        response = await asyncio.to_thread(rcon_op, payload.player)
+    except MCRconException as exc:
+        raise HTTPException(status_code=502, detail=f"RCON error: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail=f"RCON connection failed: {exc}") from exc
+    return {"status": "ok", "player": payload.player, "response": response}
+
+
+@app.post("/minecraft/deop")
+async def minecraft_deop(
+    payload: MinecraftDeopRequest,
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    """Remove operator status from a Minecraft player."""
+    _require_minecraft_auth(request, authorization)
+    try:
+        response = await asyncio.to_thread(rcon_deop, payload.player)
+    except MCRconException as exc:
+        raise HTTPException(status_code=502, detail=f"RCON error: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail=f"RCON connection failed: {exc}") from exc
+    return {"status": "ok", "player": payload.player, "response": response}
+
+
+@app.post("/minecraft/whitelist")
+async def minecraft_whitelist(
+    payload: MinecraftWhitelistRequest,
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    """Manage the Minecraft whitelist: add, remove, or list players."""
+    _require_minecraft_auth(request, authorization)
+    try:
+        response = await asyncio.to_thread(rcon_whitelist, payload.action, payload.player)
+    except MCRconException as exc:
+        raise HTTPException(status_code=502, detail=f"RCON error: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail=f"RCON connection failed: {exc}") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"status": "ok", "action": payload.action, "player": payload.player, "response": response}
+
+
+@app.post("/minecraft/kick")
+async def minecraft_kick(
+    payload: MinecraftKickRequest,
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    """Kick a player from the Minecraft server."""
+    _require_minecraft_auth(request, authorization)
+    try:
+        response = await asyncio.to_thread(rcon_kick, payload.player, payload.reason)
+    except MCRconException as exc:
+        raise HTTPException(status_code=502, detail=f"RCON error: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail=f"RCON connection failed: {exc}") from exc
+    return {"status": "ok", "player": payload.player, "response": response}
+
+
+@app.post("/minecraft/ban")
+async def minecraft_ban(
+    payload: MinecraftBanRequest,
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    """Ban a player from the Minecraft server."""
+    _require_minecraft_auth(request, authorization)
+    try:
+        response = await asyncio.to_thread(rcon_ban, payload.player, payload.reason)
+    except MCRconException as exc:
+        raise HTTPException(status_code=502, detail=f"RCON error: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail=f"RCON connection failed: {exc}") from exc
+    return {"status": "ok", "player": payload.player, "response": response}
+
+
+@app.post("/minecraft/pardon")
+async def minecraft_pardon(
+    payload: MinecraftPardonRequest,
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    """Pardon (unban) a Minecraft player."""
+    _require_minecraft_auth(request, authorization)
+    try:
+        response = await asyncio.to_thread(rcon_pardon, payload.player)
+    except MCRconException as exc:
+        raise HTTPException(status_code=502, detail=f"RCON error: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail=f"RCON connection failed: {exc}") from exc
+    return {"status": "ok", "player": payload.player, "response": response}
+
+
+@app.post("/minecraft/save-all")
+async def minecraft_save_all(
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    """Flush all Minecraft world data to disk."""
+    _require_minecraft_auth(request, authorization)
+    try:
+        response = await asyncio.to_thread(rcon_save_all)
+    except MCRconException as exc:
+        raise HTTPException(status_code=502, detail=f"RCON error: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail=f"RCON connection failed: {exc}") from exc
+    return {"status": "ok", "response": response}
+
+
+@app.post("/minecraft/stop")
+async def minecraft_stop(
+    request: Request,
+    authorization: str | None = Header(default=None, alias="Authorization"),
+) -> dict[str, Any]:
+    """Stop the Minecraft server."""
+    _require_minecraft_auth(request, authorization)
+    try:
+        response = await asyncio.to_thread(rcon_stop)
+    except MCRconException as exc:
+        raise HTTPException(status_code=502, detail=f"RCON error: {exc}") from exc
+    except OSError as exc:
+        raise HTTPException(status_code=502, detail=f"RCON connection failed: {exc}") from exc
+    return {"status": "ok", "response": response}
 
 
 if FRONTEND_DIR.is_dir():

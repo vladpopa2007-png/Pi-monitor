@@ -326,3 +326,81 @@ def get_minecraft_stats() -> dict[str, Any]:
             "version": version,
             "world_name": world_name,
         }
+
+
+def rcon_command(command: str) -> str:
+    """Send a raw RCON command to the Minecraft server and return the response text."""
+    host = os.environ.get("RCON_HOST", "localhost").strip() or "localhost"
+    try:
+        port = int(os.environ.get("RCON_PORT", "25575"))
+    except ValueError:
+        port = 25575
+    password = os.environ.get("RCON_PASSWORD", "")
+
+    if not password:
+        raise MCRconException("RCON_PASSWORD is not configured")
+
+    rcon_timeout = 3 if threading.current_thread() is threading.main_thread() else 0
+
+    try:
+        with MCRcon(host, password, port=port, timeout=rcon_timeout) as mcr:
+            if rcon_timeout == 0 and getattr(mcr, "socket", None) is not None:
+                mcr.socket.settimeout(3.0)
+            return mcr.command(command)
+    except (MCRconException, OSError, TimeoutError, ValueError):
+        raise
+
+
+def rcon_say(message: str) -> str:
+    """Broadcast a message to all players via 'say <message>'."""
+    return rcon_command(f"say {message}")
+
+
+def rcon_op(player: str) -> str:
+    """Give operator status to a player via 'op <player>'."""
+    return rcon_command(f"op {player}")
+
+
+def rcon_deop(player: str) -> str:
+    """Remove operator status from a player via 'deop <player>'."""
+    return rcon_command(f"deop {player}")
+
+
+def rcon_whitelist(sub_action: str, player: str | None = None) -> str:
+    """Manage the whitelist: 'whitelist add <player>', 'whitelist remove <player>', 'whitelist list'."""
+    if sub_action == "list":
+        return rcon_command("whitelist list")
+    if sub_action in ("add", "remove"):
+        if not player:
+            raise ValueError(f"player is required for whitelist {sub_action}")
+        return rcon_command(f"whitelist {sub_action} {player}")
+    raise ValueError(f"Unknown whitelist sub-action: {sub_action}")
+
+
+def rcon_kick(player: str, reason: str | None = None) -> str:
+    """Kick a player from the server via 'kick <player> [reason]'."""
+    if reason:
+        return rcon_command(f"kick {player} {reason}")
+    return rcon_command(f"kick {player}")
+
+
+def rcon_ban(player: str, reason: str | None = None) -> str:
+    """Ban a player via 'ban <player> [reason]'."""
+    if reason:
+        return rcon_command(f"ban {player} {reason}")
+    return rcon_command(f"ban {player}")
+
+
+def rcon_pardon(player: str) -> str:
+    """Pardon (unban) a player via 'pardon <player>'."""
+    return rcon_command(f"pardon {player}")
+
+
+def rcon_stop() -> str:
+    """Stop the Minecraft server via 'stop'."""
+    return rcon_command("stop")
+
+
+def rcon_save_all() -> str:
+    """Flush all to disk via 'save-all'."""
+    return rcon_command("save-all")

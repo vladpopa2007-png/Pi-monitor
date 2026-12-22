@@ -191,6 +191,149 @@
         <button type="button" id="btn-reboot" class="action-btn btn-reboot">
           Reboot Pi
         </button>
+      <section class="card server-control-card" aria-label="Minecraft server controls">
+        <div class="card-head">
+          <h2 class="config-title">Server Controls</h2>
+        </div>
+        <div class="control-grid">
+          <div class="control-row">
+            <input
+              id="input-server-command"
+              class="control-input"
+              type="text"
+              placeholder="Command (e.g. /time set day)"
+              aria-label="Minecraft command"
+            >
+            <button type="button" id="btn-server-command" class="control-btn control-btn-primary">
+              Send Command
+            </button>
+          </div>
+          <div class="control-row">
+            <input
+              id="input-server-say"
+              class="control-input"
+              type="text"
+              placeholder="Message"
+              aria-label="Say message"
+            >
+            <button type="button" id="btn-server-say" class="control-btn">
+              Say
+            </button>
+          </div>
+          <div class="control-row">
+            <input
+              id="input-server-op"
+              class="control-input"
+              type="text"
+              placeholder="Player"
+              aria-label="Op player"
+            >
+            <button type="button" id="btn-server-op" class="control-btn">
+              Op
+            </button>
+          </div>
+          <div class="control-row">
+            <input
+              id="input-server-deop"
+              class="control-input"
+              type="text"
+              placeholder="Player"
+              aria-label="Deop player"
+            >
+            <button type="button" id="btn-server-deop" class="control-btn">
+              Deop
+            </button>
+          </div>
+          <div class="control-row">
+            <input
+              id="input-wl-add"
+              class="control-input"
+              type="text"
+              placeholder="Player"
+              aria-label="Whitelist add player"
+            >
+            <button type="button" id="btn-wl-add" class="control-btn">
+              Whitelist Add
+            </button>
+          </div>
+          <div class="control-row">
+            <input
+              id="input-wl-remove"
+              class="control-input"
+              type="text"
+              placeholder="Player"
+              aria-label="Whitelist remove player"
+            >
+            <button type="button" id="btn-wl-remove" class="control-btn">
+              Whitelist Remove
+            </button>
+          </div>
+          <div class="control-row">
+            <button type="button" id="btn-wl-list" class="control-btn control-btn-wide">
+              Whitelist List
+            </button>
+          </div>
+          <div class="control-row">
+            <input
+              id="input-kick-player"
+              class="control-input"
+              type="text"
+              placeholder="Player"
+              aria-label="Kick player"
+            >
+            <input
+              id="input-kick-reason"
+              class="control-input"
+              type="text"
+              placeholder="Reason"
+              aria-label="Kick reason"
+            >
+            <button type="button" id="btn-kick" class="control-btn">
+              Kick
+            </button>
+          </div>
+          <div class="control-row">
+            <input
+              id="input-ban-player"
+              class="control-input"
+              type="text"
+              placeholder="Player"
+              aria-label="Ban player"
+            >
+            <input
+              id="input-ban-reason"
+              class="control-input"
+              type="text"
+              placeholder="Reason"
+              aria-label="Ban reason"
+            >
+            <button type="button" id="btn-ban" class="control-btn">
+              Ban
+            </button>
+          </div>
+          <div class="control-row">
+            <input
+              id="input-pardon"
+              class="control-input"
+              type="text"
+              placeholder="Player"
+              aria-label="Pardon player"
+            >
+            <button type="button" id="btn-pardon" class="control-btn">
+              Pardon
+            </button>
+          </div>
+          <div class="control-row">
+            <button type="button" id="btn-save-all" class="control-btn control-btn-wide">
+              Save-all
+            </button>
+          </div>
+          <div class="control-row">
+            <button type="button" id="btn-stop-server" class="control-btn control-btn-stop control-btn-wide">
+              Stop server
+            </button>
+          </div>
+        </div>
       </section>
 
       <section class="card config-card" aria-label="Alert thresholds configuration">
