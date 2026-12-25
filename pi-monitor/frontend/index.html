@@ -161,10 +161,10 @@
             <span id="history-summary" class="history-summary">Collecting samples...</span>
           </div>
           <div class="history-filters" role="group" aria-label="Filter history series">
-            <button type="button" class="filter-btn is-active" data-series="all">All</button>
-            <button type="button" class="filter-btn" data-series="cpu">CPU</button>
-            <button type="button" class="filter-btn" data-series="temp">Temp</button>
-            <button type="button" class="filter-btn" data-series="tps">TPS</button>
+            <button type="button" class="filter-btn is-active" data-series="all" aria-pressed="true">All</button>
+            <button type="button" class="filter-btn" data-series="cpu" aria-pressed="false">CPU</button>
+            <button type="button" class="filter-btn" data-series="temp" aria-pressed="false">Temp</button>
+            <button type="button" class="filter-btn" data-series="tps" aria-pressed="false">TPS</button>
           </div>
         </div>
         <div class="history-chart-wrap">
@@ -191,6 +191,8 @@
         <button type="button" id="btn-reboot" class="action-btn btn-reboot">
           Reboot Pi
         </button>
+      </section>
+
       <section class="card server-control-card" aria-label="Minecraft server controls">
         <div class="card-head">
           <h2 class="config-title">Server Controls</h2>

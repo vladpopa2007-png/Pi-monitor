@@ -886,6 +886,106 @@ body {
 }
 
 /* ==========================================================================
+   Server Control Panel (Minecraft)
+   ========================================================================== */
+.server-control-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.control-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.control-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.control-input {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-input);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.control-input:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 1px;
+  border-color: var(--border-focus);
+}
+
+.control-btn {
+  appearance: none;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 7px 12px;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  transition: background-color 0.2s ease, border-color 0.2s ease,
+    transform 0.1s ease;
+  white-space: nowrap;
+}
+
+.control-btn:hover:not(:disabled) {
+  background-color: var(--bg-page);
+  border-color: var(--border-hover);
+}
+
+.control-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.control-btn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.control-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.control-btn-primary {
+  background-color: var(--dialog-primary-bg);
+  border-color: var(--dialog-primary-border);
+  color: var(--dialog-primary-text);
+}
+
+.control-btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.control-btn-wide {
+  grid-column: 1 / -1;
+}
+
+.control-btn-stop {
+  background-color: var(--color-crit);
+  border-color: var(--color-crit);
+  color: #ffffff;
+}
+
+.control-btn-stop:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+/* ==========================================================================
    Config
    ========================================================================== */
 .config-card {
@@ -1561,6 +1661,34 @@ body {
   .status-bar {
     padding: 2px 2px 0;
     font-size: 0.625rem;
+  }
+
+  .server-control-card {
+    gap: 6px;
+  }
+
+  .control-grid {
+    grid-template-columns: repeat(1, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .control-row {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .control-input {
+    padding: 4px 7px;
+    font-size: 0.75rem;
+  }
+
+  .control-btn {
+    padding: 5px 9px;
+    font-size: 0.6875rem;
+  }
+
+  .control-btn-wide {
+    grid-column: 1 / -1;
   }
 
   .dialog-box {

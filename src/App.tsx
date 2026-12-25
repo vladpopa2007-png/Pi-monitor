@@ -93,6 +93,145 @@ export default function App() {
   const [pendingAction, setPendingAction] = useState<'restart_server' | 'reboot' | null>(null);
   const [statusMessage, setStatusMessage] = useState('');
 
+  // Minecraft control panel draft values
+  const [draftCommand, setDraftCommand] = useState('');
+  const [draftSay, setDraftSay] = useState('');
+  const [draftOpPlayer, setDraftOpPlayer] = useState('');
+  const [draftDeopPlayer, setDraftDeopPlayer] = useState('');
+  const [draftWlAdd, setDraftWlAdd] = useState('');
+  const [draftWlRemove, setDraftWlRemove] = useState('');
+  const [draftKickPlayer, setDraftKickPlayer] = useState('');
+  const [draftKickReason, setDraftKickReason] = useState('');
+  const [draftBanPlayer, setDraftBanPlayer] = useState('');
+  const [draftBanReason, setDraftBanReason] = useState('');
+  const [draftPardonPlayer, setDraftPardonPlayer] = useState('');
+  type ControlAction =
+    | 'command'
+    | 'say'
+    | 'op'
+    | 'deop'
+    | 'whitelist-add'
+    | 'whitelist-remove'
+    | 'whitelist-list'
+    | 'kick'
+    | 'ban'
+    | 'pardon'
+    | 'save-all'
+    | 'stop-server';
+  const [pendingControl, setPendingControl] = useState<ControlAction | null>(null);
+
+// Tabs
+const [activeTab, setActiveTab] = useState<'dashboard' | 'controls' | 'chat'>('dashboard');
+
+// Server info panel
+const [serverInfo, setServerInfo] = useState({
+  address: 'localhost:25565',
+  version: '1.20.4',
+  world: 'survival_smp',
+  gamemode: 'Survival',
+  difficulty: 'Normal',
+  playersOnline: 3,
+  maxPlayers: 20,
+  tps: 19.9,
+  uptime: 312450,
+});
+
+// In-game chat
+type ChatMessage = {
+  id: string;
+  timestamp: number;
+  player: string;
+  message: string;
+  type: 'chat' | 'system' | 'join' | 'leave';
+};
+const [chatMessages, setChatMessages] = useState<ChatMessage[]>([
+  { id: 'c1', timestamp: Math.floor(Date.now() / 1000) - 120, player: 'System', message: 'Server started on survival_smp', type: 'system' },
+  { id: 'c2', timestamp: Math.floor(Date.now() / 1000) - 90, player: 'Steve', message: 'hello everyone', type: 'chat' },
+  { id: 'c3', timestamp: Math.floor(Date.now() / 1000) - 60, player: 'Alex', message: 'hi', type: 'chat' },
+  { id: 'c4', timestamp: Math.floor(Date.now() / 1000) - 30, player: 'System', message: 'Herobrine joined the game', type: 'join' },
+]);
+const [draftChatMessage, setDraftChatMessage] = useState('');
+
+const chatPlayers = ['Steve', 'Alex', 'Herobrine', 'Notch', 'Debug'];
+const chatPhrases = [
+  'hello everyone',
+  'anyone want to mine?',
+  'diamond found at spawn',
+  'watch out for creepers',
+  'brb afk',
+  'gg wp',
+  'where is the nether portal?',
+  'nice base',
+  'time to sleep',
+  '/home',
+];
+
+const addChatMessage = (player: string, message: string, type: ChatMessage['type'] = 'chat') => {
+  const entry: ChatMessage = {
+    id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: Math.floor(Date.now() / 1000),
+    player,
+    message,
+    type,
+  };
+  setChatMessages((prev) => [entry, ...prev].slice(0, 200));
+};
+
+const handleSendChat = async () => {
+  const text = draftChatMessage.trim();
+  if (!text || !isUnlocked) return;
+
+  // Send via backend /minecraft/say endpoint (authenticated POST).
+  // In preview mode the backend isn't reachable, so this falls through
+  // to local simulation. On a real Pi, the caller must hold a valid admin session.
+  try {
+    const response = await fetch('/minecraft/say', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: text }),
+    });
+    if (!response.ok) {
+      throw new Error(`Say failed (HTTP ${response.status})`);
+    }
+  } catch {
+    // Preview mode: backend not reachable, simulate locally
+  }
+
+  addChatMessage('You', text);
+  setDraftChatMessage('');
+  setStatusMessage(`Sent: ${text}`);
+};
+
+const simulateChat = () => {
+  const roll = Math.random();
+  if (roll < 0.15) {
+    const player = chatPlayers[Math.floor(Math.random() * chatPlayers.length)];
+    const phrase = chatPhrases[Math.floor(Math.random() * chatPhrases.length)];
+    addChatMessage(player, phrase);
+  } else if (roll < 0.2) {
+    const player = chatPlayers[Math.floor(Math.random() * chatPlayers.length)];
+    addChatMessage(player, 'joined the game', 'join');
+  } else if (roll < 0.25) {
+    const player = chatPlayers[Math.floor(Math.random() * chatPlayers.length)];
+    addChatMessage(player, 'left the game', 'leave');
+  } else if (roll < 0.3) {
+    addChatMessage('System', 'Server saving...', 'system');
+  }
+};
+
+const chatTypeColor = (type: ChatMessage['type']) => {
+  switch (type) {
+    case 'system':
+      return isLight ? 'text-color-warn' : 'text-color-warn';
+    case 'join':
+      return isLight ? 'text-color-good' : 'text-color-good';
+    case 'leave':
+      return isLight ? 'text-color-crit' : 'text-color-crit';
+    default:
+      return isLight ? 'text-text-primary' : 'text-slate-100';
+  }
+};
+
   const [history, setHistory] = useState<HistoryPoint[]>(() => generateInitialHistory());
   const [activeSeries, setActiveSeries] = useState<HistorySeriesKey>('all');
   const [events, setEvents] = useState<CriticalEvent[]>(() => generateInitialEvents());
@@ -135,6 +274,28 @@ export default function App() {
     world_name: 'survival_smp',
   });
   const [pingTesting, setPingTesting] = useState(false);
+
+  // Track previous player list to detect joins/leaves from stats
+  const prevPlayersRef = useRef<string[]>([]);
+
+  // Detect player joins/leaves from minecraft stats and surface them as chat messages
+  useEffect(() => {
+    const prev = prevPlayersRef.current;
+    const current = minecraft.players ?? [];
+    if (prev.length === 0 && current.length === 0) {
+      prevPlayersRef.current = current;
+      return;
+    }
+    const joined = current.filter((p) => !prev.includes(p));
+    const left = prev.filter((p) => !current.includes(p));
+    for (const name of joined) {
+      addChatMessage(name, 'joined the game', 'join');
+    }
+    for (const name of left) {
+      addChatMessage(name, 'left the game', 'leave');
+    }
+    prevPlayersRef.current = current;
+  }, [minecraft.players, addChatMessage]);
 
   useEffect(() => {
     try {
@@ -192,6 +353,7 @@ export default function App() {
         };
       });
       setLastUpdated(formatTimeHMS(new Date()));
+      simulateChat();
     }, 5000);
 
     return () => {
@@ -224,9 +386,9 @@ export default function App() {
   }, [system.cpu_percent, system.cpu_temp_c, system.battery, minecraft.tps, thresholds]);
 
   const isLight = theme === 'light';
-  const cardSurface = isLight ? 'border-[#71717a] bg-white' : 'border-[#2a2a2a] bg-[#1a1a1a]';
-  const mutedLabel = isLight ? 'text-[#27272a]' : 'text-slate-400';
-  const trackBg = isLight ? 'bg-[#d4d4d8]' : 'bg-[#262626]';
+  const cardSurface = 'border border-border bg-bg-card shadow-sm transition-colors duration-200';
+  const mutedLabel = 'text-text-secondary';
+  const trackBg = 'bg-track-bg';
 
   const historySummary = useMemo(() => summarizeHistory(history), [history]);
   const cpuPath = useMemo(() => buildSvgPath(history, (p) => p.cpu_percent, 100), [history]);
@@ -329,6 +491,137 @@ export default function App() {
     setPendingAction(null);
   };
 
+  const controlDialogTitle = (action: ControlAction): string => {
+    const titles: Record<ControlAction, string> = {
+      command: 'Send Minecraft command?',
+      say: 'Broadcast message?',
+      op: 'Op player?',
+      deop: 'Deop player?',
+      'whitelist-add': 'Add to whitelist?',
+      'whitelist-remove': 'Remove from whitelist?',
+      'whitelist-list': 'List whitelist?',
+      kick: 'Kick player?',
+      ban: 'Ban player?',
+      pardon: 'Pardon player?',
+      'save-all': 'Save-all?',
+      'stop-server': 'Stop server?',
+    };
+    return titles[action];
+  };
+
+  const controlDialogMessage = (action: ControlAction): string => {
+    switch (action) {
+      case 'command':
+        return `Run: ${draftCommand}`;
+      case 'say':
+        return `Say: ${draftSay}`;
+      case 'op':
+        return `Grant operator status to ${draftOpPlayer}?`;
+      case 'deop':
+        return `Remove operator status from ${draftDeopPlayer}?`;
+      case 'whitelist-add':
+        return `Add ${draftWlAdd} to the server whitelist?`;
+      case 'whitelist-remove':
+        return `Remove ${draftWlRemove} from the server whitelist?`;
+      case 'whitelist-list':
+        return 'Fetch the current server whitelist from the backend?';
+      case 'kick':
+        return `Kick ${draftKickPlayer}${draftKickReason ? ` — ${draftKickReason}` : ''}?`;
+      case 'ban':
+        return `Ban ${draftBanPlayer}${draftBanReason ? ` — ${draftBanReason}` : ''}?`;
+      case 'pardon':
+        return `Pardon ${draftPardonPlayer} (remove ban)?`;
+      case 'save-all':
+        return 'Flush all Minecraft world chunks to disk?';
+      case 'stop-server':
+        return 'Shut down the Minecraft server. Players will be disconnected.';
+    }
+  };
+
+  const controlDialogAcceptLabel = (action: ControlAction): string => {
+    const labels: Record<ControlAction, string> = {
+      command: 'Send command',
+      say: 'Send',
+      op: 'Op',
+      deop: 'Deop',
+      'whitelist-add': 'Add',
+      'whitelist-remove': 'Remove',
+      'whitelist-list': 'List',
+      kick: 'Kick',
+      ban: 'Ban',
+      pardon: 'Pardon',
+      'save-all': 'Save',
+      'stop-server': 'Stop server',
+    };
+    return labels[action];
+  };
+
+  const handleControlConfirm = () => {
+    if (!pendingControl) return;
+    const nowSec = Math.floor(Date.now() / 1000);
+    let message = '';
+    let severity: 'critical' | 'warn' | 'info' = 'info';
+    switch (pendingControl) {
+      case 'command':
+        message = `Command sent: ${draftCommand}`;
+        break;
+      case 'say':
+        message = `Broadcast: ${draftSay}`;
+        break;
+      case 'op':
+        message = `Opped ${draftOpPlayer}`;
+        break;
+      case 'deop':
+        message = `Deopped ${draftDeopPlayer}`;
+        break;
+      case 'whitelist-add':
+        message = `Whitelisted ${draftWlAdd}`;
+        break;
+      case 'whitelist-remove':
+        message = `Unwhitelisted ${draftWlRemove}`;
+        break;
+      case 'whitelist-list':
+        message = 'Whitelist listed';
+        break;
+      case 'kick':
+        message = `Kicked ${draftKickPlayer}${draftKickReason ? ` — ${draftKickReason}` : ''}`;
+        severity = 'warn';
+        break;
+      case 'ban':
+        message = `Banned ${draftBanPlayer}${draftBanReason ? ` — ${draftBanReason}` : ''}`;
+        severity = 'critical';
+        break;
+      case 'pardon':
+        message = `Pardoned ${draftPardonPlayer}`;
+        break;
+      case 'save-all':
+        message = 'World saved';
+        break;
+      case 'stop-server':
+        message = 'Server stopped';
+        severity = 'critical';
+        break;
+    }
+    setEvents((prev) =>
+      appendCriticalEvent(prev, {
+        id: `ctrl-${pendingControl}-${Date.now()}`,
+        timestamp: nowSec,
+        severity,
+        message,
+      }),
+    );
+    setStatusMessage(message);
+    setPendingControl(null);
+  };
+
+  const handleControl = (action: ControlAction) => {
+    if (!isUnlocked) {
+      setStatusMessage('Admin session required — unlock first');
+      return;
+    }
+    setPendingControl(action);
+  };
+
   const handleRunPingTest = () => {
     setPingTesting(true);
     window.setTimeout(() => {
@@ -356,7 +649,7 @@ export default function App() {
   };
 
   return (
-    <div className={`min-h-screen transition-colors duration-200 ${isLight ? 'bg-[#f4f4f5] text-[#09090b]' : 'bg-[#111] text-slate-100'}`}>
+    <div className={`min-h-screen transition-colors duration-200 bg-bg-page text-text-primary`}>
       <div className="mx-auto flex max-w-[880px] flex-col gap-3.5 px-4 py-4">
         <header className={`flex flex-wrap items-center justify-between gap-3 rounded-[10px] border px-4 py-3 transition-colors duration-200 ${cardSurface}`}>
           <h1 className="text-lg font-bold tracking-tight">Pi Monitor</h1>
@@ -377,11 +670,11 @@ export default function App() {
               className={`cursor-pointer rounded-md border px-2.5 py-1 font-sans text-xs font-semibold transition-colors ${
                 isUnlocked
                   ? isLight
-                    ? 'border-[#15803d] bg-[#e4e4e7] text-[#15803d]'
-                    : 'border-[#22c55e] bg-[#222222] text-[#22c55e]'
+                    ? 'border-[#15803d] bg-bg-elevated text-color-good'
+                    : 'border-[#22c55e] bg-bg-elevated text-color-good'
                   : isLight
-                    ? 'border-[#71717a] bg-[#e4e4e7] text-[#09090b] hover:bg-[#d4d4d8]'
-                    : 'border-[#2a2a2a] bg-[#222222] text-slate-100 hover:bg-[#111111]'
+                    ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]'
+                    : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-[#111111]'
               }`}
             >
               {isUnlocked ? 'Lock' : 'Unlock'}
@@ -393,8 +686,8 @@ export default function App() {
               aria-label={isLight ? 'Switch to dark mode' : 'Switch to high-contrast light mode'}
               className={`cursor-pointer rounded-md border px-2.5 py-1 font-sans text-xs font-semibold transition-colors ${
                 isLight
-                  ? 'border-[#71717a] bg-[#e4e4e7] text-[#09090b] hover:bg-[#d4d4d8]'
-                  : 'border-[#2a2a2a] bg-[#222222] text-slate-100 hover:bg-[#111111]'
+                  ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]'
+                  : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-[#111111]'
               }`}
             >
               {isLight ? 'Dark mode' : 'Light mode'}
@@ -402,7 +695,38 @@ export default function App() {
           </div>
         </header>
 
-        <section className="grid grid-cols-2 gap-3" aria-label="System statistics">
+        <style>{`
+          .tab-hidden { display: none !important; }
+        `}</style>
+
+        <nav className="flex gap-1 rounded-[10px] border border-transparent bg-transparent px-4 py-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab('dashboard')}
+            aria-pressed={activeTab === 'dashboard'}
+            className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${activeTab === 'dashboard' ? (isLight ? 'border-border bg-bg-elevated text-text-primary' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100') : (isLight ? 'border-transparent text-text-secondary' : 'border-transparent text-slate-400')}`}
+          >
+            Dashboard
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('controls')}
+            aria-pressed={activeTab === 'controls'}
+            className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${activeTab === 'controls' ? (isLight ? 'border-border bg-bg-elevated text-text-primary' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100') : (isLight ? 'border-transparent text-text-secondary' : 'border-transparent text-slate-400')}`}
+          >
+            Controls
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('chat')}
+            aria-pressed={activeTab === 'chat'}
+            className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${activeTab === 'chat' ? (isLight ? 'border-border bg-bg-elevated text-text-primary' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100') : (isLight ? 'border-transparent text-text-secondary' : 'border-transparent text-slate-400')}`}
+          >
+            Chat &amp; Info
+          </button>
+        </nav>
+
+        <section className={`grid grid-cols-2 gap-3 ${activeTab !== 'dashboard' ? 'tab-hidden' : ''}`} aria-label="System statistics">
           <article className={`flex flex-col gap-2 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface}`}>
             <div className="flex items-baseline justify-between">
               <span className={`text-xs font-semibold uppercase tracking-wider ${mutedLabel}`}>CPU</span>
@@ -478,7 +802,7 @@ export default function App() {
                 <span className={`text-xs font-semibold uppercase tracking-wider ${mutedLabel}`}>Battery Health</span>
                 <span
                   className={`rounded border px-1.5 py-0.5 font-mono text-[11px] font-bold uppercase ${
-                    isLight ? 'border-[#71717a] bg-[#f4f4f5]' : 'border-[#2a2a2a] bg-[#111]'
+                    isLight ? 'border-border bg-bg-card' : 'border-[#2a2a2a] bg-bg-card'
                   } ${batteryTone(system.battery, isLight)}`}
                 >
                   {system.battery.undervoltage === true ? 'Undervoltage' : system.battery.status}
@@ -512,7 +836,7 @@ export default function App() {
           </article>
         </section>
 
-        <section className="grid grid-cols-2 gap-3" aria-label="Network speed">
+        <section className={`grid grid-cols-2 gap-3 ${activeTab !== 'dashboard' ? 'tab-hidden' : ''}`} aria-label="Network speed">
           <div className={`flex items-center justify-between rounded-[10px] border px-4 py-3 transition-colors duration-200 ${cardSurface}`}>
             <span className={`text-xs font-semibold uppercase tracking-wider ${mutedLabel}`}>Upload</span>
             <span className="font-mono text-sm font-semibold tabular-nums">{system.network.upload_mb_s.toFixed(2)} MB/s</span>
@@ -523,18 +847,18 @@ export default function App() {
           </div>
         </section>
 
-        <section className={`flex flex-col gap-3 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface}`} aria-label="Minecraft server">
+        <section className={`flex flex-col gap-3 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface} ${activeTab !== 'dashboard' ? 'tab-hidden' : ''}`} aria-label="Minecraft server">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
                   minecraft.online
                     ? isLight
-                      ? 'bg-[#15803d]'
-                      : 'bg-[#22c55e] shadow-[0_0_8px_rgba(34,197,94,0.55)]'
+                      ? 'bg-color-good'
+                      : 'bg-color-good shadow-glow-good'
                     : isLight
-                      ? 'bg-[#b91c1c]'
-                      : 'bg-[#ef4444]'
+                      ? 'bg-color-crit'
+                      : 'bg-color-crit'
                 }`}
               />
               <div>
@@ -543,10 +867,10 @@ export default function App() {
               </div>
             </div>
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <span className={`text-xs font-bold uppercase tracking-wider ${isLight ? 'text-[#15803d]' : 'text-[#22c55e]'}`}>
+              <span className={`text-xs font-bold uppercase tracking-wider ${isLight ? 'text-color-good' : 'text-color-good'}`}>
                 {minecraft.online ? 'Online' : 'Offline'}
               </span>
-              <div className={`flex items-baseline gap-1.5 rounded-md border px-2.5 py-1 ${isLight ? 'border-[#71717a] bg-[#f4f4f5]' : 'border-[#2a2a2a] bg-[#111]'}`}>
+              <div className={`flex items-baseline gap-1.5 rounded-md border px-2.5 py-1 ${isLight ? 'border-border bg-bg-card' : 'border-[#2a2a2a] bg-bg-card'}`}>
                 <span className={`text-xs font-semibold ${mutedLabel}`}>Ping</span>
                 <span className={`font-mono text-sm font-bold tabular-nums ${pingTone(minecraft.ping_ms ?? 1.2, isLight)}`}>
                   {minecraft.online && typeof minecraft.ping_ms === 'number' ? `${minecraft.ping_ms.toFixed(1)} ms` : '--'}
@@ -558,14 +882,14 @@ export default function App() {
                   aria-label="Run Minecraft loopback ping test"
                   className={`ml-0.5 cursor-pointer rounded border px-1.5 py-0.5 font-sans text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-55 ${
                     isLight
-                      ? 'border-[#71717a] bg-[#e4e4e7] text-[#27272a] hover:bg-[#d4d4d8]'
-                      : 'border-[#2a2a2a] bg-[#222] text-slate-300 hover:bg-[#1a1a1a] hover:text-slate-100'
+                      ? 'border-border bg-bg-elevated text-text-secondary hover:bg-[#d4d4d8]'
+                      : 'border-[#2a2a2a] bg-bg-elevated text-slate-300 hover:bg-[#1a1a1a] hover:text-slate-100'
                   }`}
                 >
                   {pingTesting ? '...' : 'Test'}
                 </button>
               </div>
-              <div className={`flex items-baseline gap-1.5 rounded-md border px-2.5 py-1 ${isLight ? 'border-[#71717a] bg-[#f4f4f5]' : 'border-[#2a2a2a] bg-[#111]'}`}>
+              <div className={`flex items-baseline gap-1.5 rounded-md border px-2.5 py-1 ${isLight ? 'border-border bg-bg-card' : 'border-[#2a2a2a] bg-bg-card'}`}>
                 <span className={`text-xs font-semibold ${mutedLabel}`}>TPS</span>
                 <span className={`font-mono text-sm font-bold tabular-nums ${tpsTone(minecraft.tps ?? 20, isLight)}`}>
                   {(minecraft.tps ?? 20).toFixed(1)}
@@ -574,7 +898,7 @@ export default function App() {
             </div>
           </div>
 
-          <div className={`flex flex-col gap-2 border-t pt-2.5 ${isLight ? 'border-[#71717a]' : 'border-[#2a2a2a]'}`}>
+          <div className={`flex flex-col gap-2 border-t pt-2.5 ${isLight ? 'border-border' : 'border-[#2a2a2a]'}`}>
             <div className="flex items-center justify-between">
               <span className={`text-xs font-semibold uppercase tracking-wider ${mutedLabel}`}>Players</span>
               <span className="font-mono text-xs tabular-nums">
@@ -586,7 +910,7 @@ export default function App() {
                 <span
                   key={player}
                   className={`rounded-full border px-2.5 py-0.5 font-mono text-xs ${
-                    isLight ? 'border-[#71717a] bg-[#e4e4e7] text-[#09090b]' : 'border-[#2a2a2a] bg-[#222]'
+                    isLight ? 'border-border bg-bg-elevated text-text-primary' : 'border-[#2a2a2a] bg-bg-elevated'
                   }`}
                 >
                   {player}
@@ -596,7 +920,7 @@ export default function App() {
           </div>
         </section>
 
-        <section className={`flex flex-col gap-2.5 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface}`} aria-label="Historical metrics">
+        <section className={`flex flex-col gap-2.5 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface} ${activeTab !== 'dashboard' ? 'tab-hidden' : ''}`} aria-label="Historical metrics">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-col gap-0.5">
               <h2 className="text-sm font-semibold">Metrics History</h2>
@@ -623,10 +947,10 @@ export default function App() {
                     className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
                       selected
                         ? isLight
-                          ? 'border-[#71717a] bg-[#e4e4e7] text-[#09090b]'
-                          : 'border-[#2a2a2a] bg-[#222] text-slate-100'
+                          ? 'border-border bg-bg-elevated text-text-primary'
+                          : 'border-[#2a2a2a] bg-bg-elevated text-slate-100'
                         : isLight
-                          ? 'border-[#71717a] bg-transparent text-[#27272a]'
+                          ? 'border-border bg-transparent text-text-secondary'
                           : 'border-[#2a2a2a] bg-transparent text-slate-400'
                     }`}
                   >
@@ -636,7 +960,7 @@ export default function App() {
               })}
             </div>
           </div>
-          <div className={`h-[110px] w-full rounded-lg border px-2 py-1.5 ${isLight ? 'border-[#71717a] bg-[#f4f4f5]' : 'border-[#2a2a2a] bg-[#111]'}`}>
+          <div className={`h-[110px] w-full rounded-lg border px-2 py-1.5 ${isLight ? 'border-border bg-bg-card' : 'border-[#2a2a2a] bg-bg-card'}`}>
             <svg
               viewBox="0 0 600 110"
               preserveAspectRatio="none"
@@ -693,24 +1017,24 @@ export default function App() {
               CPU (%)
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className={`inline-block h-[3px] w-2.5 rounded-full ${isLight ? 'bg-[#b45309]' : 'bg-[#f59e0b]'}`} />
+              <span className={`inline-block h-[3px] w-2.5 rounded-full ${isLight ? 'bg-color-warn' : 'bg-[#f59e0b]'}`} />
               Temp (°C)
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className={`inline-block h-[3px] w-2.5 rounded-full ${isLight ? 'bg-[#15803d]' : 'bg-[#22c55e]'}`} />
+              <span className={`inline-block h-[3px] w-2.5 rounded-full ${isLight ? 'bg-color-good' : 'bg-color-good'}`} />
               TPS (0–20)
             </span>
           </div>
         </section>
 
-        <section className="grid grid-cols-2 gap-3" aria-label="Server actions">
+        <section className={`grid grid-cols-2 gap-3 ${activeTab !== 'controls' ? 'tab-hidden' : ''}`} aria-label="Server actions">
           <button
             type="button"
             onClick={() => requestAction('restart_server')}
             className={`cursor-pointer rounded-lg border px-4 py-2.5 text-sm font-semibold transition-colors ${
               isLight
-                ? 'border-[#b45309] bg-[#fef3c7] text-[#78350f] hover:bg-[#fde68a]'
-                : 'border-[#4a3714] bg-[#1a1a1a] text-[#fbbf24] hover:bg-[#241b0c]'
+                ? 'border-color-warn bg-[#fef3c7] text-color-warn hover:bg-[#fde68a]'
+                : 'border-color-warn bg-[#1a1a1a] text-color-warn hover:bg-[#241b0c]'
             }`}
           >
             Restart server
@@ -720,19 +1044,221 @@ export default function App() {
             onClick={() => requestAction('reboot')}
             className={`cursor-pointer rounded-lg border px-4 py-2.5 text-sm font-semibold transition-colors ${
               isLight
-                ? 'border-[#b91c1c] bg-[#fee2e2] text-[#7f1d1d] hover:bg-[#fecaca]'
-                : 'border-[#4c1d1d] bg-[#1a1a1a] text-[#f87171] hover:bg-[#261111]'
+                ? 'border-color-crit bg-[#fee2e2] text-color-crit hover:bg-[#fecaca]'
+                : 'border-color-crit bg-[#1a1a1a] text-color-crit hover:bg-[#261111]'
             }`}
           >
             Reboot Pi
           </button>
         </section>
 
-        <section className={`flex flex-col gap-2.5 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface}`} aria-label="Alert thresholds configuration">
+        <section
+          className={`flex flex-col gap-2.5 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface} ${activeTab !== 'controls' ? 'tab-hidden' : ''}`}
+          aria-label="Minecraft server controls"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold">Server Controls</h2>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={draftCommand}
+                onChange={(e) => setDraftCommand(e.target.value)}
+                placeholder="Command (e.g. /time set day)"
+                className={`flex-1 rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleControl('command')}
+                disabled={!isUnlocked || !draftCommand.trim()}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-[#2563eb] bg-[#1d4ed8] text-white hover:bg-indigo-700' : 'border-[#2563eb] bg-[#1d4ed8] text-white hover:bg-indigo-700'}`}
+              >
+                Send Command
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={draftSay}
+                onChange={(e) => setDraftSay(e.target.value)}
+                placeholder="Message"
+                className={`flex-1 rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleControl('say')}
+                disabled={!isUnlocked || !draftSay.trim()}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
+              >
+                Say
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={draftOpPlayer}
+                onChange={(e) => setDraftOpPlayer(e.target.value)}
+                placeholder="Player"
+                className={`flex-1 rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleControl('op')}
+                disabled={!isUnlocked || !draftOpPlayer.trim()}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
+              >
+                Op
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={draftDeopPlayer}
+                onChange={(e) => setDraftDeopPlayer(e.target.value)}
+                placeholder="Player"
+                className={`flex-1 rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleControl('deop')}
+                disabled={!isUnlocked || !draftDeopPlayer.trim()}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
+              >
+                Deop
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={draftWlAdd}
+                onChange={(e) => setDraftWlAdd(e.target.value)}
+                placeholder="Player"
+                className={`flex-1 rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleControl('whitelist-add')}
+                disabled={!isUnlocked || !draftWlAdd.trim()}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
+              >
+                Whitelist Add
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={draftWlRemove}
+                onChange={(e) => setDraftWlRemove(e.target.value)}
+                placeholder="Player"
+                className={`flex-1 rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleControl('whitelist-remove')}
+                disabled={!isUnlocked || !draftWlRemove.trim()}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
+              >
+                Whitelist Remove
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleControl('whitelist-list')}
+              disabled={!isUnlocked}
+              className={`col-span-2 cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
+            >
+              Whitelist List
+            </button>
+            <div className="flex items-center gap-2 col-span-2">
+              <input
+                type="text"
+                value={draftKickPlayer}
+                onChange={(e) => setDraftKickPlayer(e.target.value)}
+                placeholder="Player"
+                className={`rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <input
+                type="text"
+                value={draftKickReason}
+                onChange={(e) => setDraftKickReason(e.target.value)}
+                placeholder="Reason"
+                className={`flex-1 rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleControl('kick')}
+                disabled={!isUnlocked || !draftKickPlayer.trim()}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
+              >
+                Kick
+              </button>
+            </div>
+            <div className="flex items-center gap-2 col-span-2">
+              <input
+                type="text"
+                value={draftBanPlayer}
+                onChange={(e) => setDraftBanPlayer(e.target.value)}
+                placeholder="Player"
+                className={`rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <input
+                type="text"
+                value={draftBanReason}
+                onChange={(e) => setDraftBanReason(e.target.value)}
+                placeholder="Reason"
+                className={`flex-1 rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleControl('ban')}
+                disabled={!isUnlocked || !draftBanPlayer.trim()}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-color-crit bg-color-crit text-white hover:bg-[#991b1b]' : 'border-[#ef4444] bg-color-crit text-white hover:bg-[#dc2626]'}`}
+              >
+                Ban
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={draftPardonPlayer}
+                onChange={(e) => setDraftPardonPlayer(e.target.value)}
+                placeholder="Player"
+                className={`flex-1 rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+              />
+              <button
+                type="button"
+                onClick={() => handleControl('pardon')}
+                disabled={!isUnlocked || !draftPardonPlayer.trim()}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
+              >
+                Pardon
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => handleControl('save-all')}
+              disabled={!isUnlocked}
+              className={`col-span-2 cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
+            >
+              Save-all
+            </button>
+            <button
+              type="button"
+              onClick={() => handleControl('stop-server')}
+              disabled={!isUnlocked}
+              className={`col-span-2 cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-color-crit bg-color-crit text-white hover:bg-[#991b1b]' : 'border-[#ef4444] bg-color-crit text-white hover:bg-[#dc2626]'}`}
+            >
+              Stop server
+            </button>
+          </div>
+        </section>
+
+        <section className={`flex flex-col gap-2.5 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface} ${activeTab !== 'controls' ? 'tab-hidden' : ''}`} aria-label="Alert thresholds configuration">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold">Alert Thresholds</h2>
             {configFeedback ? (
-              <span className={`text-xs font-semibold ${configFeedback.isError ? (isLight ? 'text-[#b91c1c]' : 'text-[#ef4444]') : (isLight ? 'text-[#15803d]' : 'text-[#22c55e]')}`}>
+              <span className={`text-xs font-semibold ${configFeedback.isError ? (isLight ? 'text-color-crit' : 'text-color-crit') : (isLight ? 'text-color-good' : 'text-color-good')}`}>
                 {configFeedback.text}
               </span>
             ) : null}
@@ -745,7 +1271,7 @@ export default function App() {
                   type="number"
                   value={draftThresholds.cpuWarn}
                   onChange={(e) => setDraftThresholds((prev) => ({ ...prev, cpuWarn: e.target.value }))}
-                  className={`w-full rounded-md border px-2.5 py-1.5 font-mono text-sm font-semibold tabular-nums ${isLight ? 'border-[#71717a] bg-[#f4f4f5] text-[#09090b]' : 'border-[#2a2a2a] bg-[#111] text-slate-100'}`}
+                  className={`w-full rounded-md border px-2.5 py-1.5 font-mono text-sm font-semibold tabular-nums ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
                 />
               </label>
               <label className="flex flex-col gap-1">
@@ -754,7 +1280,7 @@ export default function App() {
                   type="number"
                   value={draftThresholds.cpuCrit}
                   onChange={(e) => setDraftThresholds((prev) => ({ ...prev, cpuCrit: e.target.value }))}
-                  className={`w-full rounded-md border px-2.5 py-1.5 font-mono text-sm font-semibold tabular-nums ${isLight ? 'border-[#71717a] bg-[#f4f4f5] text-[#09090b]' : 'border-[#2a2a2a] bg-[#111] text-slate-100'}`}
+                  className={`w-full rounded-md border px-2.5 py-1.5 font-mono text-sm font-semibold tabular-nums ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
                 />
               </label>
               <label className="flex flex-col gap-1">
@@ -763,7 +1289,7 @@ export default function App() {
                   type="number"
                   value={draftThresholds.tempWarn}
                   onChange={(e) => setDraftThresholds((prev) => ({ ...prev, tempWarn: e.target.value }))}
-                  className={`w-full rounded-md border px-2.5 py-1.5 font-mono text-sm font-semibold tabular-nums ${isLight ? 'border-[#71717a] bg-[#f4f4f5] text-[#09090b]' : 'border-[#2a2a2a] bg-[#111] text-slate-100'}`}
+                  className={`w-full rounded-md border px-2.5 py-1.5 font-mono text-sm font-semibold tabular-nums ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
                 />
               </label>
               <label className="flex flex-col gap-1">
@@ -772,21 +1298,21 @@ export default function App() {
                   type="number"
                   value={draftThresholds.tempCrit}
                   onChange={(e) => setDraftThresholds((prev) => ({ ...prev, tempCrit: e.target.value }))}
-                  className={`w-full rounded-md border px-2.5 py-1.5 font-mono text-sm font-semibold tabular-nums ${isLight ? 'border-[#71717a] bg-[#f4f4f5] text-[#09090b]' : 'border-[#2a2a2a] bg-[#111] text-slate-100'}`}
+                  className={`w-full rounded-md border px-2.5 py-1.5 font-mono text-sm font-semibold tabular-nums ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
                 />
               </label>
             </div>
             <div className="flex justify-end gap-2">
               <button
                 type="submit"
-                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${isLight ? 'border-[#71717a] bg-[#e4e4e7] text-[#09090b] hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-[#222] text-slate-100 hover:bg-[#111]'}`}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
               >
                 Save thresholds
               </button>
               <button
                 type="button"
                 onClick={handleResetThresholds}
-                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${isLight ? 'border-[#71717a] bg-transparent text-[#27272a] hover:bg-[#e4e4e7]' : 'border-[#2a2a2a] bg-transparent text-slate-400 hover:bg-[#222] hover:text-slate-100'}`}
+                className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors ${isLight ? 'border-border bg-transparent text-text-secondary hover:bg-bg-elevated' : 'border-[#2a2a2a] bg-transparent text-slate-400 hover:bg-bg-elevated hover:text-slate-100'}`}
               >
                 Reset defaults
               </button>
@@ -794,7 +1320,7 @@ export default function App() {
           </form>
         </section>
 
-        <section className={`flex flex-col gap-2 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface}`} aria-label="Critical events log">
+        <section className={`flex flex-col gap-2 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface} ${activeTab !== 'dashboard' ? 'tab-hidden' : ''}`} aria-label="Critical events log">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-baseline gap-2">
               <h2 className="text-sm font-semibold">Critical Events</h2>
@@ -809,8 +1335,8 @@ export default function App() {
                 onClick={handleExportEventsCsv}
                 className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                   isLight
-                    ? 'border-[#71717a] bg-[#e4e4e7] text-[#09090b] hover:bg-[#d4d4d8]'
-                    : 'border-[#2a2a2a] bg-[#222] text-slate-100 hover:bg-[#111]'
+                    ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]'
+                    : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'
                 }`}
               >
                 Export CSV
@@ -820,8 +1346,8 @@ export default function App() {
                 onClick={() => setEvents([])}
                 className={`cursor-pointer rounded-md border px-2.5 py-1 text-xs font-semibold transition-colors ${
                   isLight
-                    ? 'border-[#71717a] bg-transparent text-[#27272a] hover:bg-[#e4e4e7]'
-                    : 'border-[#2a2a2a] bg-transparent text-slate-400 hover:bg-[#222] hover:text-slate-100'
+                    ? 'border-border bg-transparent text-text-secondary hover:bg-bg-elevated'
+                    : 'border-[#2a2a2a] bg-transparent text-slate-400 hover:bg-bg-elevated hover:text-slate-100'
                 }`}
               >
                 Clear
@@ -830,7 +1356,7 @@ export default function App() {
           </div>
           <ul
             className={`flex max-h-[168px] flex-col gap-1.5 overflow-y-auto rounded-lg border px-2.5 py-2 ${
-              isLight ? 'border-[#71717a] bg-[#f4f4f5]' : 'border-[#2a2a2a] bg-[#111]'
+              isLight ? 'border-border bg-bg-card' : 'border-[#2a2a2a] bg-bg-card'
             }`}
             aria-live="polite"
           >
@@ -841,15 +1367,15 @@ export default function App() {
                 const badgeClass =
                   ev.severity === 'critical'
                     ? isLight
-                      ? 'border-[#b91c1c] text-[#b91c1c]'
-                      : 'border-[#ef4444] text-[#ef4444]'
+                      ? 'border-color-crit text-color-crit'
+                      : 'border-[#ef4444] text-color-crit'
                     : ev.severity === 'warn'
                       ? isLight
-                        ? 'border-[#b45309] text-[#b45309]'
+                        ? 'border-color-warn text-color-warn'
                         : 'border-[#f59e0b] text-[#f59e0b]'
                       : isLight
-                        ? 'border-[#15803d] text-[#15803d]'
-                        : 'border-[#22c55e] text-[#22c55e]';
+                        ? 'border-[#15803d] text-color-good'
+                        : 'border-[#22c55e] text-color-good';
                 return (
                   <li
                     key={ev.id}
@@ -871,9 +1397,104 @@ export default function App() {
           </ul>
         </section>
 
-        <footer className={`flex flex-wrap items-center justify-between gap-2 border-t px-1 pt-2 text-xs ${isLight ? 'border-[#71717a]' : 'border-[#2a2a2a]'}`}>
+        <section
+          className={`flex flex-col gap-3 rounded-[10px] border px-4 py-3.5 transition-colors duration-200 ${cardSurface} ${activeTab !== 'chat' ? 'tab-hidden' : ''}`}
+          aria-label="Server info and in-game chat"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-start gap-4">
+            {/* Server info panel */}
+            <div className="flex-1 lg:w-72 space-y-3">
+              <h2 className="text-sm font-semibold">Server Info</h2>
+              <div className="space-y-2">
+                <div className="flex justify-between text-xs">
+                  <span className={mutedLabel}>Address</span>
+                  <span className="font-mono">{serverInfo.address}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className={mutedLabel}>Version</span>
+                  <span>{serverInfo.version}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className={mutedLabel}>World</span>
+                  <span>{serverInfo.world}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className={mutedLabel}>Gamemode</span>
+                  <span>{serverInfo.gamemode}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className={mutedLabel}>Difficulty</span>
+                  <span>{serverInfo.difficulty}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className={mutedLabel}>Players</span>
+                  <span className="font-mono tabular-nums">{serverInfo.playersOnline} / {serverInfo.maxPlayers}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className={mutedLabel}>TPS</span>
+                  <span className="font-mono tabular-nums">{serverInfo.tps.toFixed(1)}</span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className={mutedLabel}>Uptime</span>
+                  <span className="font-mono">{formatUptime(serverInfo.uptime)}</span>
+                </div>
+              </div>
+            </div>
+
+            {/* Chat panel */}
+            <div className="flex-1 flex flex-col min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">In-Game Chat</h2>
+                <span className={`text-[10px] font-semibold uppercase tracking-wider ${mutedLabel}`}>
+                  {chatMessages.length} messages
+                </span>
+              </div>
+              <div className="flex-1 min-h-[200px] overflow-y-auto space-y-2 p-3 border rounded-lg bg-transparent border-transparent ${isLight ? 'bg-bg-card' : 'bg-bg-card'}" role="log" aria-label="Chat messages">
+                {chatMessages.length === 0 ? (
+                  <div className={`text-xs ${mutedLabel}`}>No messages yet</div>
+                ) : (
+                  chatMessages.map((msg) => (
+                    <div
+                      key={msg.id}
+                      className="flex items-start gap-2 text-xs break-words"
+                    >
+                      <span className={`shrink-0 font-mono font-bold uppercase ${chatTypeColor(msg.type)}`}>
+                        [{msg.player}]
+                      </span>
+                      <span className={chatTypeColor(msg.type)}>{msg.message}</span>
+                      <span className={`ml-auto shrink-0 font-mono text-[10px] ${isLight ? 'text-[#71717a]' : 'text-[#4b5563]'}`}>
+                        {formatTimeHMS(new Date(msg.timestamp * 1000))}
+                      </span>
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="mt-3 flex gap-2">
+                <input
+                  type="text"
+                  value={draftChatMessage}
+                  onChange={(e) => setDraftChatMessage(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && handleSendChat()}
+                  placeholder="Type a message… (unlock required)"
+                  disabled={!isUnlocked}
+                  className={`flex-1 rounded-md border px-2.5 py-1.5 font-mono text-sm ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
+                />
+                <button
+                  type="button"
+                  onClick={handleSendChat}
+                  disabled={!isUnlocked || !draftChatMessage.trim()}
+                  className={`cursor-pointer rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-55 disabled:cursor-not-allowed ${isLight ? 'border-border bg-bg-elevated text-text-primary hover:bg-[#d4d4d8]' : 'border-[#2a2a2a] bg-bg-elevated text-slate-100 hover:bg-bg-card'}`}
+                >
+                  Send
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <footer className={`flex flex-wrap items-center justify-between gap-2 border-t px-1 pt-2 text-xs ${isLight ? 'border-border' : 'border-[#2a2a2a]'}`}>
           <span className={`font-mono tabular-nums ${mutedLabel}`}>Last updated: {lastUpdated}</span>
-          {statusMessage ? <span className={isLight ? 'font-semibold text-[#15803d]' : 'text-[#86efac]'}>{statusMessage}</span> : null}
+          {statusMessage ? <span className={isLight ? 'font-semibold text-color-good' : 'text-[#86efac]'}>{statusMessage}</span> : null}
         </footer>
       </div>
 
@@ -891,10 +1512,10 @@ export default function App() {
                 value={authPasscode}
                 onChange={(e) => setAuthPasscode(e.target.value)}
                 autoComplete="current-password"
-                className={`w-full rounded-md border px-2.5 py-1.5 font-mono text-sm font-semibold ${isLight ? 'border-[#71717a] bg-[#f4f4f5] text-[#09090b]' : 'border-[#2a2a2a] bg-[#111] text-slate-100'}`}
+                className={`w-full rounded-md border px-2.5 py-1.5 font-mono text-sm font-semibold ${isLight ? 'border-border bg-bg-card text-text-primary' : 'border-[#2a2a2a] bg-bg-card text-slate-100'}`}
               />
             </label>
-            {authError ? <p className={`mt-2 text-xs font-semibold ${isLight ? 'text-[#b91c1c]' : 'text-[#ef4444]'}`}>{authError}</p> : null}
+            {authError ? <p className={`mt-2 text-xs font-semibold ${isLight ? 'text-color-crit' : 'text-color-crit'}`}>{authError}</p> : null}
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
@@ -903,7 +1524,7 @@ export default function App() {
                   setShowAuthModal(false);
                 }}
                 className={`cursor-pointer rounded-md border px-3.5 py-2 text-xs font-semibold ${
-                  isLight ? 'border-[#71717a] bg-[#e4e4e7] text-[#09090b]' : 'border-[#2a2a2a] bg-[#222]'
+                  isLight ? 'border-border bg-bg-elevated text-text-primary' : 'border-[#2a2a2a] bg-bg-elevated'
                 }`}
               >
                 Cancel
@@ -935,7 +1556,7 @@ export default function App() {
                 type="button"
                 onClick={() => setPendingAction(null)}
                 className={`cursor-pointer rounded-md border px-3.5 py-2 text-xs font-semibold ${
-                  isLight ? 'border-[#71717a] bg-[#e4e4e7] text-[#09090b]' : 'border-[#2a2a2a] bg-[#222]'
+                  isLight ? 'border-border bg-bg-elevated text-text-primary' : 'border-[#2a2a2a] bg-bg-elevated'
                 }`}
               >
                 Cancel
@@ -944,10 +1565,37 @@ export default function App() {
                 type="button"
                 onClick={handleConfirm}
                 className={`cursor-pointer rounded-md border px-3.5 py-2 text-xs font-semibold ${
-                  isLight ? 'border-[#991b1b] bg-[#b91c1c] text-white' : 'border-[#991b1b] bg-[#7f1d1d] text-red-50'
+                  isLight ? 'border-[#991b1b] bg-color-crit text-white' : 'border-[#991b1b] bg-[#7f1d1d] text-red-50'
                 }`}
               >
                 {pendingAction === 'restart_server' ? 'Restart server' : 'Reboot Pi'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {pendingControl ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-labelledby="preview-control-title">
+          <div className={`w-full max-w-[360px] rounded-[10px] border p-4 ${cardSurface}`}>
+            <h3 id="preview-control-title" className="text-base font-bold">
+              {controlDialogTitle(pendingControl)}
+            </h3>
+            <p className={`mt-2 text-sm ${mutedLabel}`}>{controlDialogMessage(pendingControl)}</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingControl(null)}
+                className={`cursor-pointer rounded-md border px-3.5 py-2 text-xs font-semibold ${isLight ? 'border-border bg-bg-elevated text-text-primary' : 'border-[#2a2a2a] bg-bg-elevated'}`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleControlConfirm}
+                className={`cursor-pointer rounded-md border px-3.5 py-2 text-xs font-semibold ${isLight ? 'border-[#991b1b] bg-color-crit text-white' : 'border-[#991b1b] bg-[#7f1d1d] text-red-50'}`}
+              >
+                {controlDialogAcceptLabel(pendingControl)}
               </button>
             </div>
           </div>

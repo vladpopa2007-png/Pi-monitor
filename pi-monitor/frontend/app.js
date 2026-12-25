@@ -1381,7 +1381,9 @@ function init() {
     btn.addEventListener("click", () => {
       activeSeries = btn.dataset.series || "all";
       for (const other of elements.historyFilterBtns) {
-        other.classList.toggle("is-active", other === btn);
+        const active = other === btn;
+        other.classList.toggle("is-active", active);
+        other.setAttribute("aria-pressed", String(active));
       }
       renderHistoryChart();
     });
