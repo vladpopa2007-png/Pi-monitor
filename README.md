@@ -40,9 +40,18 @@ A web dashboard to watch your **Raspberry Pi** and **Minecraft server** from any
   - **Loopback Ping Test (`GET /minecraft/ping`)**: Click **Test** next to **Ping** to measure internal response time (`ms`) between the Pi and the Minecraft port.
 - **Metrics History Chart (`GET /history`)**:
   - Saves the last 120 readings (~10 minutes) of **CPU %**, **Temp (°C)**, and **TPS** so you can spot when lag or overheating happened. Use the **All / CPU / Temp / TPS** buttons to focus on one line.
-- **Safe Remote Actions (`POST /auth/login`, `POST /action`)**:
+- **Safe Remote Actions (`POST /auth/login`, `POST /action`, `POST /minecraft/*`)**:
   - Lets you click **Restart server** or **Reboot Pi** from the browser with a confirmation popup.
+  - **Minecraft Server Controls** (all require admin unlock):
+    - **Send Command** — run any RCON command (e.g. `/time set day`, `/stop`)
+    - **Say** — broadcast a message to all players
+    - **Op / Deop** — grant or remove operator status on a player
+    - **Whitelist Add / Remove / List** — manage the server whitelist
+    - **Kick / Ban / Pardon** — kick or ban a player (with optional reason), or pardon a banned player
+    - **Save-all** — flush all world chunks to disk
+    - **Stop server** — shut down the Minecraft server (players are disconnected)
   - **Locked by default**: Your admin passcode (`ACTION_SECRET`) stays hidden on the Raspberry Pi in `/etc/pi-monitor.env`—never in browser JavaScript. Only devices on your local home network (`TRUSTED_CIDRS`) can unlock and run actions.
+- **Chat & Info Tab**: Server info panel (address, version, world, gamemode, difficulty, players, TPS, uptime) plus a live in-game chat feed with color-coded messages (chat / system / join / leave), timestamps, and a send box (admin unlock required).
 - **Custom Alert Thresholds & Theme Toggle**:
   - Switch between **Dark mode** and **High-Contrast Light mode** (saved in your browser).
   - Customize CPU (%) and Temperature (°C) warning/critical alert levels in the **Alert Thresholds** card.
@@ -328,4 +337,14 @@ npx --yes tsx --test src/utils/telemetry.test.ts
 | `GET /minecraft/ping` | No | Measures internal loopback TCP latency (`ms`) to the Minecraft server |
 | `POST /auth/login` | Trusted IP + Passcode | Exchanges `{"secret": "..."}` for a short-lived Bearer token |
 | `POST /auth/logout` | Optional Bearer Token | Revokes the active admin session token |
-| `POST /action` | Trusted IP + Bearer Token | Runs `{"action": "restart_server"}` or `{"action": "reboot"}` |
+|| `POST /action` | Trusted IP + Bearer Token | Runs `{"action": "restart_server"}` or `{"action": "reboot"}` ||
+|| `POST /minecraft/say` | Trusted IP + Bearer Token | Broadcasts a message to all players ||
+|| `POST /minecraft/command` | Trusted IP + Bearer Token | Runs any RCON command on the server ||
+|| `POST /minecraft/op` | Trusted IP + Bearer Token | Grants operator status to a player ||
+|| `POST /minecraft/deop` | Trusted IP + Bearer Token | Removes operator status from a player ||
+|| `POST /minecraft/whitelist` | Trusted IP + Bearer Token | Adds, removes, or lists whitelisted players ||
+|| `POST /minecraft/kick` | Trusted IP + Bearer Token | Kicks a player (optional reason) ||
+|| `POST /minecraft/ban` | Trusted IP + Bearer Token | Bans a player (optional reason) ||
+|| `POST /minecraft/pardon` | Trusted IP + Bearer Token | Pardons (unbans) a player ||
+|| `POST /minecraft/save-all` | Trusted IP + Bearer Token | Flushes all world chunks to disk ||
+|| `POST /minecraft/stop` | Trusted IP + Bearer Token | Shuts down the Minecraft server ||
